@@ -1,0 +1,164 @@
+export type EmbeddedView = { uid: string; page: boolean };
+export type EmbeddedPage = {
+  show: (view: EmbeddedView | null) => void;
+  dispose: () => Promise<void>;
+};
+
+const controllers = new Set<EmbeddedPage>();
+let mountQueue: Promise<unknown> = Promise.resolve();
+
+// Yield between native page mounts so restoring several tabs does not put all
+// their Roam rendering work into one JavaScript task.
+function scheduleMount(work: () => Promise<boolean>): Promise<boolean> {
+  const next = mountQueue.catch(() => {}).then(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return work();
+  });
+  mountQueue = next;
+  return next;
+}
+
+export function createEmbeddedPage(
+  element: HTMLDivElement,
+  isProtected: () => boolean,
+  onMounted: () => void,
+): EmbeddedPage {
+  let desired: EmbeddedView | null = null;
+  let mounted: EmbeddedView | null = null;
+  let revision = 0;
+  let dirty = false;
+  let disposed = false;
+  let running: Promise<void> | null = null;
+  let restoreFrame = 0;
+  let restoreCleanup = () => {};
+  let restorationActive = false;
+  const positions = new Map<string, { top: number; left: number }>();
+  const key = (view: EmbeddedView | null) => view ? `${view.page ? "page" : "block"}:${view.uid}` : "";
+  const stopRestoring = () => {
+    cancelAnimationFrame(restoreFrame);
+    restoreFrame = 0;
+    restorationActive = false;
+    restoreCleanup();
+    restoreCleanup = () => {};
+  };
+
+  const reconcile = (): Promise<void> => {
+    if (running) return running;
+    running = (async () => {
+      while (dirty) {
+        dirty = false;
+        const version = revision;
+        const target = desired;
+        if (key(mounted) === key(target)) continue;
+        // The user may have started selecting or editing after React scheduled
+        // suspension. Check the live DOM immediately before any destructive work.
+        if (!target && !disposed && isProtected()) continue;
+        const wasRestoring = restorationActive;
+        stopRestoring();
+        if (mounted) {
+          if (!wasRestoring) positions.set(key(mounted), { top: element.scrollTop, left: element.scrollLeft });
+          await Promise.resolve(window.roamAlphaAPI.ui.components.unmountNode({ el: element }));
+          mounted = null;
+        }
+        if (!target || disposed || version !== revision) continue;
+        const rendered = await scheduleMount(async () => {
+          if (disposed || version !== revision || !element.isConnected) return false;
+          // Track even a partially failed native render so disposal can unmount it.
+          mounted = target;
+          if (target.page) {
+            await Promise.resolve(window.roamAlphaAPI.ui.components.renderPage({ el: element, uid: target.uid }));
+          } else {
+            await Promise.resolve(window.roamAlphaAPI.ui.components.renderBlock({ el: element, uid: target.uid, "zoom-path?": true }));
+          }
+          return true;
+        });
+        if (!rendered) continue;
+        mounted = target;
+        if (disposed || version !== revision) {
+          dirty = true;
+          continue;
+        }
+        const position = positions.get(key(target)) || { top: 0, left: 0 };
+        restorationActive = true;
+        let stillRestoring = true;
+        let restoreTimer: ReturnType<typeof setTimeout>;
+        let mutationObserver: MutationObserver | null = null;
+        let resizeObserver: ResizeObserver | null = null;
+        let observedChild: Element | null = null;
+        const cancelForInteraction = () => stopRestoring();
+        restoreCleanup = () => {
+          stillRestoring = false;
+          clearTimeout(restoreTimer);
+          mutationObserver?.disconnect();
+          resizeObserver?.disconnect();
+          element.removeEventListener("pointerdown", cancelForInteraction, true);
+          element.removeEventListener("wheel", cancelForInteraction, true);
+          element.removeEventListener("keydown", cancelForInteraction, true);
+        };
+        const restorePosition = () => {
+          if (!stillRestoring) return;
+          if (disposed || version !== revision || !element.isConnected) { stopRestoring(); return; }
+          element.scrollTop = position.top;
+          element.scrollLeft = position.left;
+          onMounted();
+          if (Math.abs(element.scrollTop - position.top) < 1 && Math.abs(element.scrollLeft - position.left) < 1) {
+            stopRestoring();
+          } else if (element.firstElementChild && observedChild !== element.firstElementChild) {
+            observedChild = element.firstElementChild;
+            resizeObserver?.disconnect();
+            resizeObserver?.observe(observedChild);
+          }
+        };
+        element.addEventListener("pointerdown", cancelForInteraction, true);
+        element.addEventListener("wheel", cancelForInteraction, true);
+        element.addEventListener("keydown", cancelForInteraction, true);
+        restoreFrame = requestAnimationFrame(() => {
+          restoreFrame = 0;
+          // Native rendering can commit after its API call resolves. Observe only
+          // this mount's immediate root until the saved position can be restored.
+          mutationObserver = new MutationObserver(restorePosition);
+          resizeObserver = new ResizeObserver(restorePosition);
+          mutationObserver.observe(element, { childList: true });
+          restoreTimer = setTimeout(() => { restorePosition(); stopRestoring(); }, 1000);
+          restorePosition();
+        });
+      }
+    })().catch((error) => {
+      console.error("Roam Tabs: could not update an embedded page", error);
+    }).finally(() => {
+      running = null;
+      // A newer request may have arrived while an API operation was pending.
+      if (dirty) void reconcile();
+    });
+    return running;
+  };
+
+  const controller: EmbeddedPage = {
+    show(view) {
+      if (disposed || (key(desired) === key(view) && key(mounted) === key(view))) return;
+      desired = view;
+      revision += 1;
+      dirty = true;
+      void reconcile();
+    },
+    async dispose() {
+      if (!disposed) {
+        disposed = true;
+        desired = null;
+        revision += 1;
+        dirty = true;
+        stopRestoring();
+      }
+      await reconcile();
+      // A change during an in-flight mount must finish its follow-up unmount.
+      while (running || dirty) await (running || reconcile());
+      controllers.delete(controller);
+    },
+  };
+  controllers.add(controller);
+  return controller;
+}
+
+export async function disposeEmbeddedPages(): Promise<void> {
+  await Promise.all(Array.from(controllers, (controller) => controller.dispose()));
+}

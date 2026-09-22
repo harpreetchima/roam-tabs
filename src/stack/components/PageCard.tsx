@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useRef } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Button,
   Icon,
@@ -13,6 +13,7 @@ import { CONSTANTS } from "../constants";
 import { focusOnPageTab, focusTab, isRememberLastEditedBlockInStackMode, removeTab } from "../../config";
 import { StackPageMenu } from "./StackPageMenu";
 import { observeLastEditedBlock } from "../../hooks/useRememberLastEditedBlock";
+import { createEmbeddedPage, EmbeddedPage } from "../embeddedPage";
 
 type PageCardProps = {
   item: PageItem;
@@ -28,7 +29,6 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
 
   const {
     focusPage,
-    focusPageByUid,
     focusedIndex,
     pageWidth,
     isCollapsed,
@@ -38,87 +38,113 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
   const isFocused = focusedIndex === index;
 
   const contentRef = useRef<HTMLDivElement>(null);
-  const collapsed = isCollapsed(item.id);
-  useEffect(() => {
-    setTimeout(async () => {
-      await window.roamAlphaAPI.ui.components.unmountNode({
-        el: contentRef.current,
-      });
-      if (collapsed) {
-        return;
-      }
-      if (item.blockUid !== item.id) {
-        window.roamAlphaAPI.ui.components.renderBlock({
-          el: contentRef.current,
-          uid: item.blockUid,
-          "zoom-path?": true,
-        });
-        await new Promise((resolve) => setTimeout(resolve, 100));
-
-        return;
-      }
-      window.roamAlphaAPI.ui.components.renderPage({
-        el: contentRef.current,
-        uid: item.id,
-      });
-    }, 50);
-  }, [item.id, item.blockUid, collapsed]);
-
-  // --- 1. 基础折叠点 ---
-  // 页面 sticky 吸附的时刻
-  const dynamicFoldOffsets = (idx: number) => {
-    return context.stack.slice(0, idx).reduce((sum, p) => {
-      const w = isCollapsed(p.id) ? CONSTANTS.SPINE_WIDTH : pageWidth;
-      return sum + (w - CONSTANTS.SPINE_WIDTH);
-    }, 0);
-  };
-  const foldStart = dynamicFoldOffsets(index);
-
-  // --- 2. 标题触发点 (关键修改) ---
-  // foldStart 是页面刚刚 sticky 住的时刻 (此时可见宽度 = 650px)
-  // 我们加上 TITLE_TRIGGER_OFFSET (550px)，表示右边页面已经盖过来 550px 了
-  // 此时可见宽度 = 100px。从这一刻开始，标题才允许出现。
-  const cardWidth = collapsed ? CONSTANTS.SPINE_WIDTH : pageWidth;
-  const titleTriggerPoint = foldStart + (cardWidth - CONSTANTS.TITLE_SHOW_AT);
-
-  // --- 3. 阴影触发点 ---
-  // 当我(index)开始覆盖前一页(index-1)时
-  const overlapStart = dynamicFoldOffsets(Math.max(index - 1, 0));
- 
   const divRef = useRef<HTMLDivElement>(null);
-  const lastEditedBlockIdRef = useRef<string>("");
-  useEffect(() => {
-    if (lastEditedBlockIdRef.current && !collapsed && isRememberLastEditedBlockInStackMode()) {
-      setTimeout(() => {  
-          // 在 renderpage 中页面 block 的 id 代表 page 的 id 每次都不一样， 但是 embed block 的 id 是固定的
-        const fullIdQueryElement = divRef.current
-          .querySelector(`[id$="${lastEditedBlockIdRef.current}"]`);
-        let queryElelemt = fullIdQueryElement;
-        if (!queryElelemt) {
-          queryElelemt = divRef.current.querySelector(
-            `[id$="${lastEditedBlockIdRef.current.substr(-9)}"]`
-          );
-        };
-        queryElelemt.closest(".rm-block-main")
-          ?.classList.add("roam-stack-last-edited-block");
-      }, 200)
+  const rendererRef = useRef<EmbeddedPage | null>(null);
+  const lastEditedBlockIdRef = useRef("");
+  const interactionRef = useRef({ pointer: false, composing: false });
+  const [interactionProtected, setInteractionProtected] = useState(false);
+  const collapsed = isCollapsed(item.id);
+  const remember = isRememberLastEditedBlockInStackMode();
+  const rememberRef = useRef(remember);
+  rememberRef.current = remember;
+  const cardWidth = collapsed ? CONSTANTS.SPINE_WIDTH : pageWidth;
+  const foldStart = context.geometry.foldOffsets[index];
+  const titleTriggerPoint = foldStart + cardWidth - CONSTANTS.TITLE_SHOW_AT;
+  const overlapStart = context.geometry.foldOffsets[Math.max(index - 1, 0)];
+  const isInteractionProtected = () => interactionRef.current.pointer || interactionRef.current.composing ||
+    !!contentRef.current?.contains(document.activeElement);
+  const shouldMount = !collapsed && (interactionProtected || (context.enabled && context.livePageIds.has(item.id)));
 
-    }
-  }, [collapsed])
   useEffect(() => {
-    if (!divRef.current) return;
-    return observeLastEditedBlock(divRef.current, (el) => {
-      lastEditedBlockIdRef.current = el.id;
-      if(!isRememberLastEditedBlockInStackMode()) {
-        lastEditedBlockIdRef.current = "";
-        return
+    if (!remember) {
+      lastEditedBlockIdRef.current = "";
+      return;
+    }
+    return observeLastEditedBlock(divRef.current, (element) => {
+      lastEditedBlockIdRef.current = element.id;
+    });
+  }, [remember]);
+
+  useLayoutEffect(() => {
+    const element = contentRef.current;
+    if (!element) return;
+    const controller = createEmbeddedPage(element, isInteractionProtected, () => {
+      if (!rememberRef.current || !lastEditedBlockIdRef.current) return;
+      const lastId = lastEditedBlockIdRef.current;
+      const block = element.querySelector(`[id$="${CSS.escape(lastId)}"]`) ||
+        element.querySelector(`[id$="${CSS.escape(lastId.slice(-9))}"]`);
+      block?.closest(".rm-block-main")?.classList.add("roam-stack-last-edited-block");
+    });
+    rendererRef.current = controller;
+    return () => {
+      rendererRef.current = null;
+      void controller.dispose();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    rendererRef.current?.show(shouldMount ? { uid: item.blockUid || item.id, page: !item.blockUid || item.blockUid === item.id } : null);
+  }, [shouldMount, item.id, item.blockUid]);
+
+  // Keep a card alive throughout text selection, focus, and IME composition.
+  // Document pointer listeners exist only for an interaction begun in this card.
+  useEffect(() => {
+    const element = contentRef.current;
+    if (!element) return;
+    let disposed = false;
+    const pointers = new Set<number>();
+    const update = () => {
+      if (!disposed) setInteractionProtected(isInteractionProtected());
+    };
+    const focusOut = () => queueMicrotask(update);
+    const finishPointer = (event: PointerEvent) => {
+      pointers.delete(event.pointerId);
+      interactionRef.current.pointer = pointers.size > 0;
+      if (!pointers.size) {
+        document.removeEventListener("pointerup", finishPointer, true);
+        document.removeEventListener("pointercancel", finishPointer, true);
       }
-    })
-  }, [])
+      update();
+    };
+    const startPointer = (event: PointerEvent) => {
+      pointers.add(event.pointerId);
+      interactionRef.current.pointer = true;
+      document.addEventListener("pointerup", finishPointer, true);
+      document.addEventListener("pointercancel", finishPointer, true);
+      update();
+    };
+    const startComposition = () => { interactionRef.current.composing = true; update(); };
+    const endComposition = () => { interactionRef.current.composing = false; update(); };
+    const releasePointer = () => {
+      pointers.clear();
+      interactionRef.current.pointer = false;
+      document.removeEventListener("pointerup", finishPointer, true);
+      document.removeEventListener("pointercancel", finishPointer, true);
+      update();
+    };
+    element.addEventListener("focusin", update, true);
+    element.addEventListener("focusout", focusOut, true);
+    element.addEventListener("pointerdown", startPointer, true);
+    element.addEventListener("compositionstart", startComposition);
+    element.addEventListener("compositionend", endComposition);
+    window.addEventListener("blur", releasePointer);
+    update();
+    return () => {
+      disposed = true;
+      element.removeEventListener("focusin", update, true);
+      element.removeEventListener("focusout", focusOut, true);
+      element.removeEventListener("pointerdown", startPointer, true);
+      element.removeEventListener("compositionstart", startComposition);
+      element.removeEventListener("compositionend", endComposition);
+      window.removeEventListener("blur", releasePointer);
+      releasePointer();
+    };
+  }, []);
 
   return (
     <div
       ref={divRef}
+      data-tab-uid={item.id}
       onClick={(e) => {
         const target = e.target as HTMLElement;
         const zoomsClass = ["rm-zoom-item", "rm-zoom-item-content"];
@@ -127,14 +153,13 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
           if (zoomItem) {
             const children = zoomItem.parentElement.children;
             const index = Array.from(children).indexOf(zoomItem);
-            console.log({ index }, "  = zoom ");
             if (index === 0) {
               focusOnPageTab(item.id);
               return;
             }
           }
         }
-        focusPage(index);
+        if (target.closest(".roam-stack-card-spine")) focusPage(index);
       }}
       className={`roam-stack-card ${collapsed ? "roam-stack-card-collapsed" : ""
         }`}
@@ -197,6 +222,7 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
             {item.pin ? (
               <Button
                 minimal
+                aria-label={`Unpin ${item.title}`}
                 intent={item.pin ? "primary" : undefined}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -209,6 +235,7 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
             ) : (
               <Button
                 icon="cross"
+                aria-label={`Close ${item.title}`}
                 minimal
                 onClick={(e) => {
                   e.stopPropagation();
@@ -220,6 +247,15 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
 
           <div
             className="roam-stack-card-title"
+          role="button"
+          tabIndex={0}
+          aria-label={`${item.title}${collapsed ? ", folded" : ""}`}
+          aria-current={isFocused ? "page" : undefined}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
+            event.preventDefault();
+            focusPage(index);
+          }}
             onContextMenu={(e) => {
               if (e.button === 2) {
                 e.preventDefault();
@@ -252,6 +288,7 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
                     e.stopPropagation();
                     toggleCollapsed(item.id);
                   }}
+                  aria-label={`Unfold ${item.title}`}
                   className="roam-stack-expand-btn"
                 >
                   <Icon icon={"menu-open"} />
@@ -284,6 +321,7 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
                 <Button
                   minimal
                   icon="menu-closed"
+                  aria-label={`Fold ${item.title}`}
                   small
                   onClick={() => toggleCollapsed(item.id)}
                 />
@@ -301,23 +339,15 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
                 />
               }
               position={Position.BOTTOM_RIGHT}
-              target={<Button minimal icon="more" small />}
+              target={<Button minimal icon="more" small aria-label={`Options for ${item.title}`} />}
             />
           </div>
           <div
             onPointerDown={(e) => {
               if (e.button !== 0) return;
               const target = e.target as HTMLElement;
-              if (target.classList.contains("rm-page-ref")) {
-                const linkUid = target
-                  .closest("[data-link-uid]")
-                  ?.getAttribute("data-link-uid");
-                if (linkUid) {
-                  focusPageByUid(linkUid);
-                }
-                return;
-              }
-              focusTab(item.id);
+              if (target.closest(".rm-page-ref")) return;
+              focusTab(item.id, { navigate: false });
             }}
             className="roam-stack-card-body"
             ref={contentRef}

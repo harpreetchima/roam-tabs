@@ -1,4 +1,5 @@
 import React from "react";
+import { StackGeometry } from "./geometry";
 
 export type PageItem = {
   id: string;
@@ -7,25 +8,35 @@ export type PageItem = {
   pin: boolean;
 };
 
+export type ScrollMetrics = {
+  scrollLeft: number;
+  maxScroll: number;
+  viewportWidth: number;
+  trackWidth: number;
+  scale: number;
+  thumbWidth: number;
+};
+
 export type StackContextType = {
   stack: PageItem[];
+  enabled: boolean;
+  livePageIds: Set<string>;
+  geometry: StackGeometry;
+  metricsRef: React.MutableRefObject<ScrollMetrics>;
+  minimapRef: React.RefObject<HTMLDivElement>;
+  thumbRef: React.RefObject<HTMLDivElement>;
+  scheduleMetrics: () => void;
   focusPage: (index: number) => void;
-  focusPageByUid: (uid: string) => void;
   containerRef: React.RefObject<HTMLDivElement>;
-  handleScroll: (e: React.UIEvent<HTMLDivElement>) => void;
-  focusedIndex: number | null;
-  hintRef: React.RefObject<HTMLDivElement>;
-  //   宽度相关
+  handleScroll: () => void;
+  focusedIndex: number;
   pageWidth: number;
-  foldOffset: number;
-  titleTriggerOffset: number;
   togglePin: (uid: string) => void;
   removeOtherTabs: (uid: string) => void;
   removeToTheRightTabs: (index: number) => void;
   openInSidebar: (uid: string) => void;
   isCollapsed: (uid: string) => boolean;
   toggleCollapsed: (uid: string) => void;
-  collapsedNonce: number;
   foldAll: () => void;
   unfoldAll: () => void;
 };

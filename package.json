@@ -3,8 +3,10 @@
   "version": "0.0.0",
   "main": "extension.js",
   "scripts": {
-    "dev": "concurrently \"tsc --watch\" \"vite build --watch --mode development\"",
-    "build": "tsc && vite build"
+    "dev": "concurrently -k \"tsc --watch\" \"vite build --watch --mode development\"",
+    "build": "tsc && vite build",
+    "build:dev": "tsc && vite build --mode development",
+    "typecheck": "tsc --noEmit"
   },
   "license": "MIT",
   "devDependencies": {

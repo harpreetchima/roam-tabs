@@ -8,7 +8,6 @@ import removeConsole from "vite-plugin-remove-console";
 const getPackageName = () => {
   return packageJson.name;
 };
-console.log(process.env.NODE_ENV, " ---");
 
 const getPackageNameCamelCase = () => {
   try {
@@ -24,11 +23,6 @@ const fileName = {
 
 export default defineConfig(({ mode }) => {
   const isDev = mode === "development";
-  const build = isDev
-    ? {
-        watch: {},
-      }
-    : {};
 
   return {
     plugins: [
@@ -64,14 +58,13 @@ export default defineConfig(({ mode }) => {
         fileName: (format) => fileName[format],
       },
       outDir: "./",
-      minify: true,
+      minify: !isDev,
       rollupOptions: {
         output: {
           assetFileNames: "extension.[ext]",
         },
       },
       sourcemap: true,
-      ...build,
     },
     logLevel: "error",
     define: {

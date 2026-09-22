@@ -1,14 +1,32 @@
-let uninstalls: Function[] = [];
+type Disposer = () => void | Promise<void>;
+let uninstalls: Disposer[] = [];
+let uninstalling: Promise<void> | undefined;
 
 export const extension_helper = {
-  on_uninstall: (cb: Function) => {
+  on_uninstall: (cb: Disposer) => {
     uninstalls.push(cb);
+    return () => {
+      uninstalls = uninstalls.filter((dispose) => dispose !== cb);
+    };
   },
-  uninstall() {
-    uninstalls.forEach((fn) => {
-      fn();
-    });
+  uninstall(): Promise<void> {
+    if (uninstalling) return uninstalling;
+    // Detach this lifecycle's callbacks before awaiting any of them. A later
+    // onload may register its own callbacks in the same module instance.
+    const pending = uninstalls.slice().reverse();
     uninstalls = [];
+    uninstalling = (async () => {
+      for (const dispose of pending) {
+        try {
+          await dispose();
+        } catch (error) {
+          console.error("Roam Tabs cleanup failed:", error);
+        }
+      }
+    })().finally(() => {
+      uninstalling = undefined;
+    });
+    return uninstalling;
   },
 };
 

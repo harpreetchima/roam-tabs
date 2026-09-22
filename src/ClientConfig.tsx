@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import { MultiSelect } from "@blueprintjs/select";
 import { MenuItem } from "@blueprintjs/core";
 
@@ -7,14 +7,14 @@ interface PageOption {
   value: string;
 }
 
-// 防抖函数
-function debounce(func: Function, wait: number) {
-  let timeout: NodeJS.Timeout;
-  return function (...args: any[]) {
-    clearTimeout(timeout);
-    timeout = setTimeout(() => func.apply(this, args), wait);
-  };
-}
+const MAX_SEARCH_RESULTS = 50;
+const PAGE_SEARCH_QUERY = `
+  [:find [(pull ?page [:block/uid :node/title]) ...]
+   :in $ ?query
+   :where
+   [?page :node/title ?title]
+   [(clojure.string/includes? ?title ?query)]]
+`;
 
 export function ClientConfig({
   selected,
@@ -24,96 +24,74 @@ export function ClientConfig({
   onSave: (tabs: PageOption[]) => void;
 }) {
   const [selectedPages, setSelectedPages] = useState<PageOption[]>(selected);
-  const [allPages, setAllPages] = useState<PageOption[]>([]);
   const [filteredPages, setFilteredPages] = useState<PageOption[]>([]);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => setSelectedPages(selected), [selected]);
+
   useEffect(() => {
-    // @ts-ignore
-    window.roamAlphaAPI.data.async.fast
-      .q(
-        `
-        [:find [(pull ?b [:block/uid :node/title]) ...]
-        :where
-            [?b :node/title ?title]
-            [(not-empty ?title)]
-        ]
-        `
-      )
-      .then((res: any) => {
-        const pages = res.map((item: any) => ({
-          label: item[":node/title"],
-          value: item[":block/uid"],
-        }));
-        // setAllPages(pages);
-        //   setFilteredPages(pages);
-      });
-  }, []);
+    let current = true;
+    setFilteredPages([]);
+    if (!query.trim()) return;
 
-  // 防抖查询函数
-  const debouncedQuery = useCallback(
-    debounce((query: string) => {
-      //   setQuery(query);
-      if (!query) {
+    const timeout = setTimeout(async () => {
+      try {
+        // Keep user text out of the query syntax (quotes and slashes are valid
+        // page-title characters). Do not fetch every page when settings opens.
+        const results = await window.roamAlphaAPI.data.async.fast.q(
+          PAGE_SEARCH_QUERY,
+          query
+        );
+        if (!current) return;
+        setFilteredPages(
+          results.slice(0, MAX_SEARCH_RESULTS).map((item) => ({
+            label: item[":node/title"] as string,
+            value: item[":block/uid"] as string,
+          }))
+        );
+      } catch (error) {
+        if (!current) return;
+        console.error("Roam Tabs: could not search pages", error);
         setFilteredPages([]);
-        return;
       }
+    }, 300);
 
-      // @ts-ignore
-      window.roamAlphaAPI.data.async.fast
-        .q(
-          `
-        [:find [(pull ?b [:block/uid :node/title]) ...]
-        :where
-            [?b :node/title ?title]
-            [(clojure.string/includes?  ?title "${query}")]
-        ]
-        `
-        )
-        .then((res: any) => {
-          const pages = res.map((item: any) => ({
-            label: item[":node/title"],
-            value: item[":block/uid"],
-          }));
-          setFilteredPages(pages);
-        })
-        .catch((error: any) => {
-          console.error("Error querying pages:", error);
-          setFilteredPages([]);
-        });
-    }, 300),
-    [allPages]
-  );
+    // Roam's query API has no abort signal. Discard an obsolete result and
+    // cancel its debounce timer both on query changes and on unmount.
+    return () => {
+      current = false;
+      clearTimeout(timeout);
+    };
+  }, [query]);
+
+  const saveSelection = (pages: PageOption[]) => {
+    setSelectedPages(pages);
+    onSave(pages);
+  };
 
   const handleItemSelect = (item: PageOption) => {
-    if (!selectedPages.some((page) => page.value === item.value)) {
-      const r = [...selectedPages, item];
-      setSelectedPages(r);
-      onSave(r);
-    } else {
-      const r = selectedPages.filter((page) => page.value !== item.value);
-      setSelectedPages(r);
-      onSave(r);
-    }
-  };
-
-  const handleRemove = (item: string) => {
-    const newSelectedPages = selectedPages.filter(
-      (page) => page.label !== item
+    saveSelection(
+      selectedPages.some((page) => page.value === item.value)
+        ? selectedPages.filter((page) => page.value !== item.value)
+        : [...selectedPages, item]
     );
-    setSelectedPages(newSelectedPages);
-    onSave(newSelectedPages);
   };
 
-  const handleClear = () => {
-    setSelectedPages([]);
+  const handleRemove = (_label: React.ReactNode, index: number) => {
+    const item = selectedPages[index];
+    if (item) {
+      saveSelection(selectedPages.filter((page) => page.value !== item.value));
+    }
   };
 
   return (
     <section className="bp3-dark">
       <MultiSelect<PageOption>
         items={filteredPages}
+        itemsEqual="value"
         selectedItems={selectedPages}
-        itemPredicate={() => true} // 我们自己处理过滤
-        itemRenderer={(item, { handleClick, modifiers, query }) => {
+        itemPredicate={() => true}
+        itemRenderer={(item, { handleClick, modifiers }) => {
           const isItemSelected = selectedPages.some(
             (page) => page.value === item.value
           );
@@ -130,17 +108,15 @@ export function ClientConfig({
         }}
         onItemSelect={handleItemSelect}
         tagRenderer={(item) => item.label}
-        onQueryChange={(query) => {
-          debouncedQuery(query);
-        }}
+        onQueryChange={setQuery}
         tagInputProps={{
           onRemove: handleRemove,
-
           rightElement:
             selectedPages.length > 0 ? (
               <button
+                type="button"
                 className="bp3-button bp3-minimal bp3-icon-cross"
-                onClick={handleClear}
+                onClick={() => saveSelection([])}
                 aria-label="Clear selection"
               />
             ) : undefined,
