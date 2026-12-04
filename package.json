@@ -1,6 +1,16 @@
 {
-  "name": "roam-plugin-tabs",
-  "version": "0.0.0",
+  "name": "roam-tabs-for-roam-studio",
+  "version": "1.0.0",
+  "description": "Single-row topbar browser tabs and stack mode for Roam Research, styled for Roam Studio and dark/light themes with offscreen stack suspension.",
+  "author": "Harpreet Chima",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/harpreetchima/roam-tabs.git"
+  },
+  "homepage": "https://github.com/harpreetchima/roam-tabs#readme",
+  "bugs": {
+    "url": "https://github.com/harpreetchima/roam-tabs/issues"
+  },
   "main": "extension.js",
   "scripts": {
     "dev": "concurrently -k \"tsc --watch\" \"vite build --watch --mode development\"",
@@ -43,7 +53,7 @@
     "vite-plugin-remove-console": "^1.3.0"
   },
   "roam": {
-    "id": "hyc-roam-template",
+    "id": "roam-tabs-for-roam-studio",
     "icon": "./favicon.png"
   }
 }

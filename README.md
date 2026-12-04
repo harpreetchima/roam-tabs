@@ -1,126 +1,57 @@
-# Roam Tabs
+# Roam Tabs for Roam Studio
 
-Manage your working pages with tabs.
+Browser-style tabs and stack mode for Roam Research, integrated directly into Roam's single topbar row and designed to adapt cleanly to [Roam Studio](https://github.com/rcvd/RoamStudio), Omarchy, and default Roam themes in both light and dark modes.
 
-## Stack Mode 🥳
+> Forked from [`dive2Pro/roam-tabs`](https://github.com/dive2Pro/roam-tabs) (MIT). If you previously installed the original **Roam Tabs** from Roam Depot, disable or uninstall it before enabling this extension so the two do not conflict.
 
-[![image](https://github.com/dive2Pro/roam-tabs/raw/5f022018885a8fd08138779e9a5b7fc1cf9e8df7/asserts/stackmode.png)](https://github.com/user-attachments/assets/e2921c49-a6f7-484f-8ccf-41af1975848d)
+## What's Different in This Fork
 
-Stack Mode is an alternative display mode for tabs that provides a unique visual experience. Instead of the traditional horizontal tab bar, pages are displayed in a stacked layout with horizontal scrolling.
+- **Single-Row Topbar Integration:** Tabs sit inline inside Roam's topbar between the left navigation controls (`← →` / sidebar toggle) and the right-side icons — no second toolbar row eating vertical space.
+- **Connected Browser-Tab Styling:** The active tab uses your page background with rounded top corners and concave bottom joins that merge seamlessly into the editor canvas. Inactive tabs sit flat on the topbar surface with subtle hairline dividers, muted titles, and hover close controls.
+- **Automatic Theme Adaptation:** Reads live topbar and page surfaces alongside Roam Studio CSS variables and inherits your graph's typography, updating automatically across theme and light/dark switches (with clean fallbacks in default Roam). You can optionally override `--roam-tabs-hairline` in custom CSS to strengthen or soften tab borders.
+- **Stability & Stack Mode Performance:**
+  - Offscreen, covered, and folded pages in Stack Mode release their native Roam views while keeping scroll position and block zoom intact (protecting any actively edited block until editing ends).
+  - Serialized tab navigation prevents rapid tab switches from landing on the wrong page.
+  - Full listener, observer, context menu, and React root cleanup on extension unload/reload.
+  - Reliable `Ctrl/Cmd + click` new-tab opening on Roam's `mousedown`-driven page/block links without leaking intent after editor/menu clicks.
+  - Full keyboard access in the tab strip (`Tab`, `←`/`→`, `Home`/`End`, `Enter`/`Space`, `Delete`/`Backspace` to close unpinned tabs, `Shift+F10` for the tab menu).
 
-### Features
+## Features
 
-- **Stacked Layout**: Pages are displayed side-by-side in a horizontal scrollable container, with each page showing a vertical spine (edge) that displays the page title
-- **Visual Stacking**: Pages overlap each other, creating a visual stack effect where you can see multiple pages at once
-- **Spine Navigation**: Click on the vertical spine (edge) of any page to focus and scroll to that page
-- **Horizontal Scrolling**: Scroll horizontally to navigate through your open tabs
-- **Foldable Pages**: Fold pages to their spine to save space. You can fold/unfold individual pages or all pages at once.
-- **Minimap Navigation**: A visual minimap appears at the bottom-right corner showing all open pages as blocks. You can drag the thumb or click anywhere on the minimap to quickly navigate to different positions. The minimap automatically hides when all pages fit within the viewport
-- **Page Width Configuration**: Customize the width of each page in Stack Mode (default: 650px) through the extension settings
+### Horizontal Tabs
 
-### How to Enable Stack Mode
+- **Open in New Tab:** Hold `Ctrl` (Windows/Linux) or `Cmd` (macOS) and click any page link, block reference, linked reference header, breadcrumb, or bullet. Or enable **Auto Mode** in settings to open links in new tabs on plain click.
+- **Open in Right Sidebar:** `Shift + click` any tab.
+- **Pin Tabs:** Right-click a tab → **Pin** (or run `Roam Tabs: Pin` from the Command Palette). Pinned tabs stay grouped on the left and cannot be closed accidentally; click the pin icon to unpin.
+- **Drag & Drop Reordering:** Drag tabs left or right with an exact insertion caret. Pinned and unpinned groups stay cleanly ordered.
+- **Overflow Scrolling:** When many tabs are open, tabs shrink to a readable minimum width, edges fade cleanly, and plain mouse-wheel scrolling glides sideways without hijacking `Ctrl+wheel` zoom or trackpad gestures.
+- **Context Menu:** Right-click a tab (or press `Shift+F10` when focused) for **Close**, **Close Others**, **Close to the Right**, **Copy Page Reference**, **Open in Sidebar**, and **Pin / Unpin**.
 
-1. Go to Extension Settings
-2. Find "Tab Display Mode" option
-3. Select "stack" from the dropdown
-4. Alternatively, use the Command Palette and search for "Tabs: Change to Stack Mode"
+### Stack Mode
 
-### Using Stack Mode
+Display open pages side-by-side in a horizontal overlapping stack with vertical title spines:
 
-- **Navigate**: Scroll horizontally or click on a page's spine to focus on it
-- **Fold/Unfold**: Click the chevron icon on a page's spine to fold/unfold it. Right-click the title to access "Fold All" / "Unfold All" options.
-- **Close Tabs**: Click the close button (×) on the spine of any page
-- **Switch Pages**: Click on the spine or content area of a page to make it active
-- **Minimap Navigation**:
-  - The minimap displays at the bottom-right corner showing all your open pages as colored blocks. **The active tab is highlighted.**
-  - The blue thumb (slider) represents your current viewport position
-  - **Drag the thumb** to scroll through pages smoothly
-  - **Click anywhere on the minimap** to jump to that position instantly
-  - The minimap automatically hides when all pages are visible (no scrolling needed)
+- Enable via **Settings → Tabs → Tab Display Mode → `stack`**, or via Command Palette (`Roam Tabs: Change to Stack Mode` / `Tabs: Change to Horizontal Mode`).
+- **Fold/Unfold** individual pages from the spine chevron, or right-click a spine for **Fold All / Unfold All**.
+- **Minimap Navigation** appears in the bottom-right corner whenever the stack overflows the viewport.
+- **Customizable Page Width** in extension settings (default `650px`).
+- **Remember Last Edited Block** (optional setting) highlights the last edited block when returning to a page.
 
-Stack Mode is particularly useful when you want to see multiple pages at once and prefer a more visual, spatial way of managing your tabs.
+### Tab Switcher Palette
 
-<img width="767" alt="image" src="https://github.com/dive2Pro/roam-tabs/assets/23192045/8423abe5-8697-4b9e-949d-cd707711a4b6">
+- Open via Command Palette (`Roam Tabs: Switch Tab...`) or bind a custom hotkey in Roam's hotkey settings.
+- Filter open tabs by typing, select with `Enter`, or close with `Escape`.
+- When unfiltered, drag the handle (`⋮⋮`) to reorder tabs directly in the switcher.
 
-## Open Page In a New Tab
+### Visitor & Collaborator Settings (Admin Only)
 
-You can open a new tab by pressing Ctrl or the Meta key and clicking the link (page or block reference).
+- **Initial Tabs for Visitors:** Configure default pages shown to collaborators and visitors.
+- **Collaborator Tabs:** Allow collaborators to persist their own tab state locally in their browser.
 
-You can enable the "Auto" mode, after which just **clicking** will open a tab (if the page tab exists, it will focus on that tab).
+## Browser Compatibility
 
-<img width="688" alt="image" src="https://github.com/dive2Pro/roam-tabs/assets/23192045/08b26378-8358-43fa-8924-4ae6c23975bf">
+Uses the modern `Navigation` API (`currententrychange`) when available (Chrome, Edge, Safari, Opera) with a `hashchange`/`popstate` fallback for browsers without it.
 
-## Switch Tab
+## License
 
-![image](https://github.com/dive2Pro/roam-tabs/assets/23192045/820e8902-0532-4a6e-ab3b-4d1f2d4f123a)
-
-You can open the switch palette by
-
-1. Command Pallete
-   ![image](https://github.com/dive2Pro/roam-tabs/assets/23192045/212bdf80-1c5c-4da3-b545-9db90b8a405d)
-
-2. custom hotkeys
-   ![image](https://github.com/dive2Pro/roam-tabs/assets/23192045/5fe48402-a157-490e-b408-3b57e35bbb25)
-
-When the switch palette opens, the input text is automatically selected, so you can start typing immediately to search for tabs.
-
-### Drag to Reorder Tabs in Switch Palette
-
-You can reorder tabs directly in the switch palette by dragging the handle icon (⋮⋮) on the right side of each tab item. This allows you to:
-
-- **Drag to Reorder**: Click and hold the drag handle (⋮⋮) on any tab item and drag it to a new position
-- **Visual Feedback**: The dragged item will show visual feedback (highlighted background and reduced opacity)
-- **Auto-scroll**: When dragging near the top or bottom of the list, the viewport will automatically scroll to help you reach items outside the visible area
-- **Persistent Order**: The new order is saved and will be reflected in your tab bar
-
-**Note**: The drag handle only appears when there's no search query active, allowing you to reorder tabs when browsing the full list.
-
-## Open Tab in Sidebar
-
-**Shift** + click on tabs
-
-## Right-Click to Close Tab(s)
-
-You can right-click on a tab to close it or other tabs
-
-## Keyboard Shortcut for Closing the Current Tab
-
-There are keyboard shortcuts available for closing tabs. You can set them up in the settings.
-
-## Pin Tab
-
-You have the option to pin tabs to keep them in order at the beginning and prevent accidental removal.
-
-## Drag & Drop to rearrange the tabs
-
-https://github.com/dive2Pro/roam-tabs/assets/23192045/806e9f37-076c-4f2c-bf34-1d1e0c0d0fd8
-
-## Settings (Admin Only)
-
-### Initial Tabs for Visitors
-
-As an admin, you can configure initial tabs that will be shown to visitors and collaborators when they first open the workspace. This feature allows you to:
-
-- Search and select pages from your Roam database
-- Set up a default set of tabs for new users
-- Manage the initial tabs list through a multi-select interface
-
-To configure initial tabs:
-
-1. Go to Extension Settings
-2. Find "Initial Tabs for Visitors" section
-3. Use the search box to find and select pages
-4. Selected pages will appear as tags that can be removed individually
-5. Click the clear button (×) to remove all selections
-
-### Collaborator Tabs
-
-When enabled, this option allows collaborators to save their personal tab state to browser local storage. Their tab configuration will be restored after page refresh, providing a personalized experience while still respecting the initial tabs set by admins.
-
-
-# 🚨 Browser Compatibility Note
-A core feature of this application relies on the modern window.navigation API.
-
-✅ Supported Browsers: Chrome 102+, Edge 102+, Safari 16.4+, Opera 88+.
-
-⚠️ Important: Firefox does NOT support this API by default. Using Firefox may cause navigation or routing features to malfunction. For the best experience during development and production, we recommend using Chrome, Edge, or Safari (16.4+).
+MIT — see [LICENSE](./LICENSE). Based on [Roam Tabs](https://github.com/dive2Pro/roam-tabs) by `dive2Pro`.
