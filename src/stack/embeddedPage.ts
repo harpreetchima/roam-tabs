@@ -1,6 +1,8 @@
 export type EmbeddedView = { uid: string; page: boolean };
 export type EmbeddedPage = {
   show: (view: EmbeddedView | null) => void;
+  /** Re-check a suspension that was deferred because the view was protected. */
+  retry: () => void;
   dispose: () => Promise<void>;
 };
 
@@ -32,6 +34,16 @@ export function createEmbeddedPage(
   let restoreFrame = 0;
   let restoreCleanup = () => {};
   let restorationActive = false;
+  // A suspension skipped for focus/pointer/IME protection stays pending here and is
+  // retried when protection ends (PageCard calls retry) or, as a fallback for an
+  // editor removed without focusout, by a slow bounded poll.
+  let deferred = false;
+  let deferTimer: ReturnType<typeof setInterval> | undefined;
+  const stopDeferring = () => {
+    deferred = false;
+    if (deferTimer !== undefined) clearInterval(deferTimer);
+    deferTimer = undefined;
+  };
   const positions = new Map<string, { top: number; left: number }>();
   const key = (view: EmbeddedView | null) => view ? `${view.page ? "page" : "block"}:${view.uid}` : "";
   const stopRestoring = () => {
@@ -49,10 +61,15 @@ export function createEmbeddedPage(
         dirty = false;
         const version = revision;
         const target = desired;
-        if (key(mounted) === key(target)) continue;
+        if (key(mounted) === key(target)) { stopDeferring(); continue; }
         // The user may have started selecting or editing after React scheduled
         // suspension. Check the live DOM immediately before any destructive work.
-        if (!target && !disposed && isProtected()) continue;
+        if (!target && !disposed && isProtected()) {
+          deferred = true;
+          if (deferTimer === undefined) deferTimer = setInterval(() => controller.retry(), 500);
+          continue;
+        }
+        stopDeferring();
         const wasRestoring = restorationActive;
         stopRestoring();
         if (mounted) {
@@ -141,6 +158,12 @@ export function createEmbeddedPage(
       dirty = true;
       void reconcile();
     },
+    retry() {
+      if (disposed || !deferred || isProtected()) return;
+      stopDeferring();
+      dirty = true;
+      void reconcile();
+    },
     async dispose() {
       if (!disposed) {
         disposed = true;
@@ -148,6 +171,7 @@ export function createEmbeddedPage(
         revision += 1;
         dirty = true;
         stopRestoring();
+        stopDeferring();
       }
       await reconcile();
       // A change during an in-flight mount must finish its follow-up unmount.

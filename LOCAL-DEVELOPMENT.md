@@ -19,7 +19,7 @@ Roam does not automatically enable a local-folder extension after a full browser
 
 ## Performance behavior
 
-Horizontal tabs share one state and navigation controller. Repeated clicks on the active tab do not reopen its page. Saves coalesce and serialize. Each extension view retains one React root and disposes its listeners, timers, and native Roam views on unload.
+Horizontal tabs share one state and navigation controller. Repeated clicks on the active tab do not reopen its page. Extension-initiated opens run one at a time and coalesce to the newest target; a route committed by an older open does not replace the newer selection. Collaborator tab state is written to localStorage synchronously; admin settings writes coalesce, serialize, and flush on pagehide and at the start of unload. Each extension view retains one React root and disposes its listeners, timers, and native Roam views on unload.
 
 Stack mode mounts exposed pages and an adjacent buffer, plus the active page and any page with an active editor or pointer interaction. Covered/offscreen pages keep their tab shells but release their Roam view. Returning remounts the saved page or block zoom and restores its vertical position. A collapsed page or a hidden stack releases its view once editing protection no longer applies.
 

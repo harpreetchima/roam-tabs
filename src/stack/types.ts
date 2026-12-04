@@ -33,7 +33,7 @@ export type StackContextType = {
   pageWidth: number;
   togglePin: (uid: string) => void;
   removeOtherTabs: (uid: string) => void;
-  removeToTheRightTabs: (index: number) => void;
+  removeTabsToTheRightOf: (uid: string) => void;
   openInSidebar: (uid: string) => void;
   isCollapsed: (uid: string) => boolean;
   toggleCollapsed: (uid: string) => void;

@@ -14,56 +14,290 @@
 
 
 
+// ---------------------------------------------------------------------------
+// Horizontal tab strip
+//
+// The strip is mounted inside Roam's own .rm-topbar, in place of the flexible
+// left spacer, so the arrows/sidebar toggle stay on the left, the icons stay on
+// the right, and the tabs take whatever is between them (scrolling on overflow).
+// Inactive tabs sit flat on the topbar; the active tab takes the page canvas
+// color, sits on the topbar's bottom edge and opens into the page below.
+//
+// Colors come from the live theme. extension.tsx copies the topbar and page
+// backgrounds into --roam-tabs-strip-bg / --roam-tabs-canvas-bg; everything else
+// uses RoamStudio tokens (--rs-*) with currentColor-based fallbacks for vanilla
+// Roam and other themes. Override any --roam-tabs-* token to retheme the strip.
+// ---------------------------------------------------------------------------
 .roam-tabs {
-  height: 30px;
-  min-height: 30px;
-  z-index: 10;
+  --roam-tabs-inset: 7px;
+  --roam-tabs-radius: 7px;
+  --roam-tabs-curve: 6px;
+  --roam-tabs-gap: 1px;
+  --roam-tabs-max-width: 220px;
+  --roam-tabs-min-width: 88px;
+  --roam-tabs-hairline: var(--rs-card-ring, color-mix(in srgb, currentColor 16%, transparent));
+  --roam-tabs-surface: var(--roam-tabs-strip-bg, var(--rs-card-background, light-dark(#ffffff, #262626)));
+  --roam-tabs-canvas: var(--roam-tabs-canvas-bg, var(--rs-main-background, light-dark(#f5f5f5, #171717)));
+  --roam-tabs-fg: currentColor;
+  --roam-tabs-fg-muted: var(--rs-text-muted, color-mix(in srgb, currentColor 62%, transparent));
+  --roam-tabs-hover: color-mix(in srgb, currentColor 6%, transparent);
+  --roam-tabs-action-hover: color-mix(in srgb, currentColor 12%, transparent);
+  --roam-tabs-accent: var(--rs-accent, var(--primary-color, #2d72d2));
 
-  &:not(:has(.roam-tab)) {
-    opacity: 0;
-  }
-
-  button.roam-tab {
-    margin-right: 4px;
-
-    .bp3-button-text {
-      display: inline-flex;
-    }
-
-    transition-delay: 1s;
-    transition-property: max-width;
-  }
+  // Flexible middle of the topbar: grows into free space, never claims space
+  // from Roam's controls (basis 0, min-width 0), and fills the full bar height
+  // so the active tab can reach the bottom edge.
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  box-sizing: border-box;
+  margin: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
 
   &-container {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: flex-end;
+    gap: var(--roam-tabs-gap);
+    box-sizing: border-box;
+    // Top inset lets the active tab's rounded corners clear the top of the bar;
+    // side padding leaves room for the first/last active tab's outer curves.
+    padding: var(--roam-tabs-inset) calc(var(--roam-tabs-curve) + 2px) 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    // Overflow cue: fade the edge(s) that hide more tabs. A mask shows the live
+    // topbar through the fade, so it follows any theme without its own colors.
+    --roam-tabs-fade: 20px;
+    --roam-tabs-fade-start: 0px;
+    --roam-tabs-fade-end: 0px;
+    -webkit-mask-image: linear-gradient(to right,
+      transparent 0, #000 var(--roam-tabs-fade-start),
+      #000 calc(100% - var(--roam-tabs-fade-end)), transparent 100%);
+    mask-image: linear-gradient(to right,
+      transparent 0, #000 var(--roam-tabs-fade-start),
+      #000 calc(100% - var(--roam-tabs-fade-end)), transparent 100%);
 
-    // background-color: white;
-    &::-webkit-scrollbar-thumb {
-      background-color: transparent;
-      height: 10px;
+    &.roam-tabs-overflow-start {
+      --roam-tabs-fade-start: var(--roam-tabs-fade);
     }
 
-    overflow-x: auto;
-    white-space: nowrap;
-    padding: 5px;
+    &.roam-tabs-overflow-end {
+      --roam-tabs-fade-end: var(--roam-tabs-fade);
+    }
 
-    &:hover::-webkit-scrollbar-thumb {
-      background-color: #bfbfbf;
+    &::-webkit-scrollbar {
+      display: none;
     }
   }
 }
 
-.roam-body .roam-app .roam-body-main {
-  flex: 0 0 calc(100% - 75px);
+// While tabs are inline, the bar draws its bottom line inside its own box (an
+// inset shadow, painted beneath the tabs) so the active tab can cover it. The
+// left spacer collapses so the strip takes the flexible middle instead.
+.roam-app:not(.roam-app-stack) .rm-topbar:has(> .roam-tabs) {
+  > .rm-topbar__left-spacer {
+    flex: 0 0 0;
+  }
 
-  &:has(.roam-stack-container) {
-    flex: 0 0 calc(100% - 45px);
+  &:has(> .roam-tabs .roam-tab) {
+    border-bottom-color: transparent;
+    box-shadow: inset 0 -1px 0 var(--rs-card-ring, color-mix(in srgb, currentColor 16%, transparent));
+  }
+}
+
+.roam-tab {
+  position: relative;
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: var(--roam-tabs-min-width);
+  max-width: var(--roam-tabs-max-width);
+  height: calc(100% - 6px);
+  margin-bottom: 3px;
+  padding: 0 4px 0 11px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: var(--roam-tabs-radius);
+  color: var(--roam-tabs-fg-muted);
+  cursor: default;
+  outline: none;
+  transition: background-color 120ms ease, color 120ms ease;
+
+  // Hairline divider before every tab; hidden next to the active or hovered tab.
+  &::before {
+    content: "";
+    position: absolute;
+    left: calc(-1px - var(--roam-tabs-gap) / 2);
+    top: 7px;
+    bottom: 7px;
+    width: 1px;
+    background-color: var(--roam-tabs-hairline);
+    pointer-events: none;
+  }
+
+  &:first-child:not(&-active)::before,
+  &:hover:not(&-active)::before,
+  &:hover + &:not(&-active)::before,
+  &-active + &::before {
+    opacity: 0;
+  }
+
+  &:hover:not(&-active) {
+    background-color: var(--roam-tabs-hover);
+    color: var(--roam-tabs-fg);
+  }
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--roam-tabs-accent) 55%, transparent);
+  }
+
+  &-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    line-height: 1.4;
+  }
+
+  &-action {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease, background-color 120ms ease;
+
+    .bp3-icon,
+    svg {
+      color: inherit;
+      fill: currentColor;
+    }
+
+    &:hover {
+      background-color: var(--roam-tabs-action-hover);
+      color: var(--roam-tabs-fg);
+    }
+  }
+
+  &:hover &-action,
+  &:focus-within &-action,
+  &-active &-action,
+  &-pinned &-action {
+    opacity: 1;
+  }
+
+  // Pinned: the trailing control becomes a small accent pin (click to unpin).
+  &-pinned &-action {
+    color: var(--roam-tabs-accent);
+    opacity: 0.85;
+
+    .bp3-icon {
+      transform: rotate(45deg);
+    }
+  }
+
+  // Active tab: page canvas color, top/side hairlines, open at the bottom,
+  // with concave outer corners joining the strip's bottom line.
+  &-active {
+    z-index: 1;
+    align-self: flex-end;
+    height: 100%;
+    margin-bottom: 0;
+    border-color: var(--roam-tabs-hairline);
+    border-bottom-color: transparent;
+    border-radius: var(--roam-tabs-radius) var(--roam-tabs-radius) 0 0;
+    background-color: var(--roam-tabs-canvas);
+    // Cover the strip hairline under the tab (including under its side borders).
+    box-shadow: 0 1px 0 var(--roam-tabs-canvas);
+    color: var(--roam-tabs-fg);
+    // Optically the same baseline as inactive tabs.
+    padding-bottom: 2px;
+
+    // Concave feet. Each foot is (curve + 1px) square and also covers the tab's
+    // own 1px side border, so the straight border stops exactly where the curve
+    // begins: the 1px ring meets the side border's column at the top of the foot
+    // and the topbar's bottom hairline row at its bottom.
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      top: auto;
+      width: calc(var(--roam-tabs-curve) + 1px);
+      height: calc(var(--roam-tabs-curve) + 1px);
+      opacity: 1;
+      pointer-events: none;
+    }
+
+    &::before {
+      left: calc(-1px - var(--roam-tabs-curve));
+      background: radial-gradient(
+        circle at 0 0,
+        transparent calc(var(--roam-tabs-curve) - 0.5px),
+        var(--roam-tabs-hairline) var(--roam-tabs-curve),
+        var(--roam-tabs-hairline) calc(var(--roam-tabs-curve) + 1px),
+        var(--roam-tabs-canvas) calc(var(--roam-tabs-curve) + 1.5px)
+      );
+    }
+
+    &::after {
+      right: calc(-1px - var(--roam-tabs-curve));
+      background: radial-gradient(
+        circle at 100% 0,
+        transparent calc(var(--roam-tabs-curve) - 0.5px),
+        var(--roam-tabs-hairline) var(--roam-tabs-curve),
+        var(--roam-tabs-hairline) calc(var(--roam-tabs-curve) + 1px),
+        var(--roam-tabs-canvas) calc(var(--roam-tabs-curve) + 1.5px)
+      );
+    }
+
+    &:focus-visible {
+      box-shadow: 0 1px 0 var(--roam-tabs-canvas),
+        inset 0 0 0 2px color-mix(in srgb, var(--roam-tabs-accent) 55%, transparent);
+    }
+  }
+
+  // Reorder caret: drawn on the exact boundary the drop will commit to.
+  &-drop-before {
+    box-shadow: inset 2px 0 0 var(--roam-tabs-accent);
+  }
+
+  &-drop-after {
+    box-shadow: inset -2px 0 0 var(--roam-tabs-accent);
+  }
+
+  &-active&-drop-before {
+    box-shadow: 0 1px 0 var(--roam-tabs-canvas), inset 2px 0 0 var(--roam-tabs-accent);
+  }
+
+  &-active&-drop-after {
+    box-shadow: 0 1px 0 var(--roam-tabs-canvas), inset -2px 0 0 var(--roam-tabs-accent);
   }
 }
 
 .roam-stack {
   &-container {
     left: 0;
-    top: 44px;
+    // Measured from the live .rm-topbar (stack/index.tsx); fallback for first paint.
+    top: var(--roam-stack-top, 45px);
     right: 0;
     bottom: 0;
     position: absolute;
@@ -77,9 +311,23 @@
           }
     }
     &.roam-stack-container-hide {
-      // display: none;
       opacity: 0;
       pointer-events: none;
+
+      // Spine buttons opt back into pointer events below; not while hidden.
+      .roam-stack-card-spine-buttons {
+        pointer-events: none;
+      }
+    }
+
+    // Applied once no editor inside is focused: no clicks, no tab stops, and
+    // nothing for assistive tech while Daily Notes (or another page) shows.
+    &.roam-stack-container-hide[inert] {
+      visibility: hidden;
+    }
+
+    .roam-stack-card-main[inert] {
+      visibility: hidden;
     }
 
     .rm-streak {
@@ -345,43 +593,35 @@
   }
 }
 
-.bp3-dark .bp3-button.bp3-outlined {
-  color: var(--dark-ff);
+.roam-switch-command-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  .roam-switch-command-title {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.roam-switch-command-item {
+  list-style: none;
+  border-radius: 3px;
+
+  &-dragged {
+    opacity: 0.55;
+  }
+}
+
+.roam-switch-command-drop-before {
+  box-shadow: inset 0 2px 0 var(--primary-color, #2d72d2);
+}
+
+.roam-switch-command-drop-after {
+  box-shadow: inset 0 -2px 0 var(--primary-color, #2d72d2);
 }
 
 
-.bp3-dark .roam-tabs-container {
-  background-color: #30404d;
-  border-bottom: 1px solid rgba(16, 22, 26, 0.4);
-}
-
-.bp3-dark .roam-tabs-container::-webkit-scrollbar-thumb {
-  background-color: transparent;
-}
-
-.bp3-dark .roam-tabs-container:hover::-webkit-scrollbar-thumb {
-  background-color: #5c7080;
-}
-
-/* --- 单个 Tab 按钮 --- */
-.bp3-dark button.roam-tab {
-  background-color: #394b59;
-  background-image: linear-gradient(180deg, hsla(0, 0%, 100%, 0.05), hsla(0, 0%, 100%, 0));
-  box-shadow: 0 0 0 1px rgba(16, 22, 26, 0.4);
-  color: #a7b6c2;
-}
-
-.bp3-dark button.roam-tab:hover {
-  background-color: #30404d;
-  color: #f5f8fa;
-}
-
-.bp3-dark button.roam-tab.bp3-active,
-.bp3-dark button.roam-tab[class*="active"] {
-  background-color: #202b33;
-  box-shadow: 0 0 0 1px rgba(16, 22, 26, 0.4), inset 0 -2px 0 #48aff0;
-  color: #f5f8fa;
-}
 
 /* --- Stack 模式容器 --- */
 .bp3-dark .roam-stack-container {

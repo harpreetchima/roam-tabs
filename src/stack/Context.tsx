@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tab } from "../type";
-import { focusTab, toggleTabPin, removeOtherTabs, removeToTheRightTabs, setCollapsedUids } from "../config";
+import { focusTab, toggleTabPin, removeOtherTabs, removeTabsToTheRightOf, setCollapsedUids } from "../config";
 import { StackContextType, ScrollMetrics } from "./types";
 import { CONSTANTS } from "./constants";
 import { getBufferedPageIndexes, getStackGeometry } from "./geometry";
@@ -139,7 +139,7 @@ export const StackApp = (props: {
     stack, enabled, livePageIds, geometry, metricsRef, minimapRef, thumbRef,
     scheduleMetrics, containerRef, handleScroll: scheduleMetrics, focusedIndex, pageWidth,
     focusPage,
-    togglePin: toggleTabPin, removeOtherTabs, removeToTheRightTabs,
+    togglePin: toggleTabPin, removeOtherTabs, removeTabsToTheRightOf,
     openInSidebar: (uid) => window.roamAlphaAPI.ui.rightSidebar.addWindow({ window: { "block-uid": uid, type: "outline" } }),
     isCollapsed: (uid) => collapsedSet.has(uid), toggleCollapsed,
     foldAll: () => setCollapsedUids(stack.map((item) => item.id)),

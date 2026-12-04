@@ -1,18 +1,16 @@
 import React from "react";
 import { Menu, MenuItem, MenuDivider } from "@blueprintjs/core";
 import { PageItem, StackContextType } from "../types";
-import { removeTab } from "../../config";
+import { hasTabsToTheRightOf, removeTab } from "../../config";
 import { copyToClipboard } from "../../helper";
 
 export const StackPageMenu = ({
   item,
-  index,
   total,
   context,
   isCollapsed,
 }: {
   item: PageItem;
-  index: number;
   total: number;
   isCollapsed: boolean;
   context: StackContextType;
@@ -22,7 +20,7 @@ export const StackPageMenu = ({
     foldAll,
     unfoldAll,
     removeOtherTabs,
-    removeToTheRightTabs,
+    removeTabsToTheRightOf,
     openInSidebar,
     togglePin,
   } = context;
@@ -58,10 +56,11 @@ export const StackPageMenu = ({
       <MenuItem
         icon="cross"
         onClick={() => {
-          removeToTheRightTabs(index);
+          // Resolved from the tab's UID when chosen, not a captured position.
+          removeTabsToTheRightOf(item.id);
         }}
         text="Close to the Right"
-        disabled={index + 1 >= total}
+        disabled={!hasTabsToTheRightOf(item.id)}
       />
       <MenuDivider />
       <MenuItem

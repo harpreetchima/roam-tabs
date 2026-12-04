@@ -2,7 +2,6 @@ import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 
 import {
   Button,
   Icon,
-  ContextMenu,
   Popover,
   PopoverInteractionKind,
   Position,
@@ -12,8 +11,10 @@ import { PageItem } from "../types";
 import { CONSTANTS } from "../constants";
 import { focusOnPageTab, focusTab, isRememberLastEditedBlockInStackMode, removeTab } from "../../config";
 import { StackPageMenu } from "./StackPageMenu";
-import { observeLastEditedBlock } from "../../hooks/useRememberLastEditedBlock";
+import { observeLastEditedBlock, LastEditedBlockHandle } from "../../hooks/useRememberLastEditedBlock";
 import { createEmbeddedPage, EmbeddedPage } from "../embeddedPage";
+import { showTabContextMenu } from "../../contextMenu";
+import { setInertWhenIdle } from "../../inert";
 
 type PageCardProps = {
   item: PageItem;
@@ -41,6 +42,8 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
   const divRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<EmbeddedPage | null>(null);
   const lastEditedBlockIdRef = useRef("");
+  const lastEditedRef = useRef<LastEditedBlockHandle | null>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const interactionRef = useRef({ pointer: false, composing: false });
   const [interactionProtected, setInteractionProtected] = useState(false);
   const collapsed = isCollapsed(item.id);
@@ -60,20 +63,30 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
       lastEditedBlockIdRef.current = "";
       return;
     }
-    return observeLastEditedBlock(divRef.current, (element) => {
+    const handle = observeLastEditedBlock(divRef.current, (element) => {
       lastEditedBlockIdRef.current = element.id;
-    });
+    }, lastEditedBlockIdRef.current);
+    lastEditedRef.current = handle;
+    return () => {
+      lastEditedRef.current = null;
+      handle.dispose();
+    };
   }, [remember]);
+
+  // A folded card's header and body stay in the DOM at zero width; keep them out
+  // of the tab order and pointer hit-testing (after any active edit finishes).
+  useLayoutEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    return setInertWhenIdle(main, collapsed);
+  }, [collapsed]);
 
   useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
     const controller = createEmbeddedPage(element, isInteractionProtected, () => {
-      if (!rememberRef.current || !lastEditedBlockIdRef.current) return;
-      const lastId = lastEditedBlockIdRef.current;
-      const block = element.querySelector(`[id$="${CSS.escape(lastId)}"]`) ||
-        element.querySelector(`[id$="${CSS.escape(lastId.slice(-9))}"]`);
-      block?.closest(".rm-block-main")?.classList.add("roam-stack-last-edited-block");
+      // Native mount progressed: wait (bounded) for the remembered block to render.
+      if (rememberRef.current) lastEditedRef.current?.restore();
     });
     rendererRef.current = controller;
     return () => {
@@ -94,7 +107,12 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
     let disposed = false;
     const pointers = new Set<number>();
     const update = () => {
-      if (!disposed) setInteractionProtected(isInteractionProtected());
+      if (disposed) return;
+      const isProtected = isInteractionProtected();
+      setInteractionProtected(isProtected);
+      // A suspension deferred while protected must run now that editing ended,
+      // even though shouldMount did not change (e.g. the card was folded).
+      if (!isProtected) rendererRef.current?.retry();
     };
     const focusOut = () => queueMicrotask(update);
     const finishPointer = (event: PointerEvent) => {
@@ -260,16 +278,16 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
               if (e.button === 2) {
                 e.preventDefault();
                 e.stopPropagation();
-                ContextMenu.show(
+                showTabContextMenu(
+                  "stack",
+                  item.id,
                   <StackPageMenu
                     item={item}
-                    index={index}
                     total={total}
                     context={context}
                     isCollapsed={collapsed}
                   />,
-                  { left: e.clientX, top: e.clientY },
-                  () => { }
+                  { left: e.clientX, top: e.clientY }
                 );
               }
             }}
@@ -300,7 +318,9 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
 
         {/* 内容 */}
         <div
+          ref={mainRef}
           className="roam-stack-card-main"
+          aria-hidden={collapsed || undefined}
           style={{
             display: "flex",
             width: collapsed ? 0 : Math.max(cardWidth - CONSTANTS.SPINE_WIDTH, 0),
@@ -332,7 +352,6 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
               content={
                 <StackPageMenu
                   item={item}
-                  index={index}
                   total={total}
                   context={context}
                   isCollapsed={collapsed}

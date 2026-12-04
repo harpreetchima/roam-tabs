@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { MenuItem, Icon } from "@blueprintjs/core";
 import { Omnibar } from "@blueprintjs/select";
 import ReactDOM from "react-dom/client";
-import { List, arrayMove } from "react-movable";
 import type { Tab } from "./type";
-import { focusTab, loadTabsFromSettings, saveAndRefreshTabs } from "./config";
+import { focusTab, moveTab } from "./config";
+import { insertionCaret, resolveTabMove, type Placement } from "./tabOrder";
 
 export const globalSwitchCommandOperator = {
   listeners: [] as ((open: boolean) => void)[],
@@ -42,6 +42,7 @@ let el: HTMLElement | null = null;
 export function disposeSwitchCommand() {
   globalSwitchCommandOperator.isOpen = false;
   try {
+    // Unmounting runs the drag effect's cleanup, which detaches its listeners.
     root?.unmount();
   } finally {
     root = null;
@@ -59,15 +60,35 @@ export function renderSwitchCommand(tabs: Tab[], currentTab?: Tab) {
     document.body.appendChild(el);
     root = ReactDOM.createRoot(el);
   }
-  root.render(<SwitchCommand tabs={tabs} currentTab={currentTab} container={el} />);
+  root.render(<SwitchCommand tabs={tabs} currentTab={currentTab} />);
 }
 
-function SwitchCommand({ tabs, currentTab, container }: {
-  tabs: Tab[];
-  currentTab?: Tab;
-  container: HTMLElement;
-}) {
+// A drag is keyed by UID and remembers the order it started from. It is only
+// possible on the complete (unfiltered) list and is aborted, with its document
+// listeners removed, when the query changes, the dialog closes, or the root unmounts.
+type DragState = {
+  uid: string;
+  pointerId: number;
+  order: string[];
+  drop: { uid: string; placement: Placement } | null;
+};
+
+function SwitchCommand({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
   const [open, setOpen] = useState(globalSwitchCommandOperator.isOpen);
+  const [query, setQuery] = useState("");
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  dragRef.current = drag;
+  const listRef = useRef<HTMLUListElement | null>(null);
+  // The click that follows a drop must not also select the item under the pointer.
+  const suppressClick = useRef(false);
+  const endDrag = () => {
+    suppressClick.current = true;
+    setTimeout(() => { suppressClick.current = false; }, 0);
+    setDrag(null);
+  };
+  const searching = query.length > 0;
+
   useEffect(() => {
     const unsubscribe = globalSwitchCommandOperator.listen(setOpen);
     setOpen(globalSwitchCommandOperator.isOpen);
@@ -76,6 +97,7 @@ function SwitchCommand({ tabs, currentTab, container }: {
 
   useEffect(() => {
     if (!open) return;
+    setQuery("");
     const timer = setTimeout(() => {
       document.querySelector<HTMLInputElement>(
         ".roam-tabs-switch-omnibar .bp3-omnibar input"
@@ -84,10 +106,70 @@ function SwitchCommand({ tabs, currentTab, container }: {
     return () => clearTimeout(timer);
   }, [open]);
 
+  // Abort on filter or close. Never carry a drag into a different item list.
+  useEffect(() => {
+    if (searching || !open) setDrag(null);
+  }, [searching, open]);
+
+  const dragging = !!drag;
+  useEffect(() => {
+    if (!dragging) return;
+    const locate = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current || event.pointerId !== current.pointerId) return;
+      const hit = document.elementFromPoint(event.clientX, event.clientY)
+        ?.closest<HTMLElement>("[data-switch-uid]");
+      const targetUid = hit?.dataset.switchUid;
+      let drop: DragState["drop"] = null;
+      if (hit && targetUid && listRef.current?.contains(hit)) {
+        const rect = hit.getBoundingClientRect();
+        drop = { uid: targetUid, placement: event.clientY < rect.top + rect.height / 2 ? "before" : "after" };
+      }
+      if (drop?.uid !== current.drop?.uid || drop?.placement !== current.drop?.placement) {
+        setDrag({ ...current, drop });
+      }
+    };
+    const finish = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current || event.pointerId !== current.pointerId) return;
+      endDrag();
+      // moveTab re-checks the start order against the live tabs before committing.
+      if (current.drop) moveTab(current.uid, current.drop.uid, current.drop.placement, current.order);
+    };
+    const cancel = () => endDrag();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // Escape ends the drag, not the dialog.
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    };
+    document.addEventListener("pointermove", locate, true);
+    document.addEventListener("pointerup", finish, true);
+    document.addEventListener("pointercancel", cancel, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", cancel);
+    const previousCursor = document.body.style.cursor;
+    document.body.style.cursor = "grabbing";
+    return () => {
+      document.removeEventListener("pointermove", locate, true);
+      document.removeEventListener("pointerup", finish, true);
+      document.removeEventListener("pointercancel", cancel, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", cancel);
+      document.body.style.cursor = previousCursor;
+    };
+  }, [dragging]);
+
   const selectTab = (tab: Tab) => {
     focusTab(tab.uid);
     globalSwitchCommandOperator.close();
   };
+
+  // Preview exactly what a drop would commit (including the pinned-group rule).
+  const caret = drag?.drop
+    ? insertionCaret(resolveTabMove(tabs, drag.uid, drag.drop.uid, drag.drop.placement), drag.uid)
+    : null;
 
   return (
     <Omnibar<Tab>
@@ -95,7 +177,9 @@ function SwitchCommand({ tabs, currentTab, container }: {
       onClose={globalSwitchCommandOperator.close}
       overlayProps={{ className: "roam-tabs-switch-omnibar" }}
       items={tabs}
-      itemPredicate={(query, item) => item.title.toLowerCase().includes(query.toLowerCase())}
+      query={query}
+      onQueryChange={setQuery}
+      itemPredicate={(itemQuery, item) => item.title.toLowerCase().includes(itemQuery.toLowerCase())}
       itemRenderer={(item, itemProps) => (
         <MenuItem
           key={item.uid}
@@ -107,58 +191,51 @@ function SwitchCommand({ tabs, currentTab, container }: {
       onItemSelect={selectTab}
       itemListRenderer={(listProps) => {
         const items = listProps.filteredItems;
-        const searching = listProps.query.length > 0;
         if (!items.length) return <MenuItem disabled text="No matching tabs" />;
+        const canDrag = !listProps.query && items.length === tabs.length;
         return (
-          <List
-            container={container}
-            values={items}
-            disabled={searching}
-            beforeDrag={() => container.classList.add("show")}
-            afterDrag={() => container.classList.remove("show")}
-            onChange={({ oldIndex, newIndex }) => {
-              if (searching || oldIndex === newIndex || newIndex < 0) return;
-              const current = loadTabsFromSettings();
-              // Only a complete, current list may replace saved tab order.
-              if (!current || items.length !== current.tabs.length ||
-                items.some((item, index) => item.uid !== current.tabs[index].uid)) return;
-              saveAndRefreshTabs(arrayMove(current.tabs, oldIndex, newIndex), current.activeTab);
-            }}
-            renderList={({ children, props, isDragged }) => (
-              <div
-                {...props}
-                className="bp3-menu"
-                style={{ overflowY: "auto", overflowX: "hidden", maxHeight: 500,
-                  cursor: isDragged ? "grabbing" : undefined }}
-              >
-                {children}
-              </div>
-            )}
-            renderItem={({ value, props, isDragged }) => (
-              <li
-                {...props}
-                key={value.uid}
-                style={{ ...props.style, listStyle: "none",
-                  opacity: isDragged ? 0.8 : 1, zIndex: isDragged ? 99 : undefined }}
-              >
-                <div
-                  className={`bp3-menu-item${(listProps.activeItem as Tab)?.uid === value.uid ? " bp3-active" : ""}`}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
-                    width: "100%", padding: "10px 7px" }}
-                  onClick={() => selectTab(value)}
-                >
-                  <span className="roam-switch-command-title">
-                    {highlightText(value.title, listProps.query)}
-                  </span>
-                  {currentTab?.uid === value.uid && <Icon icon="tick" aria-label="Current tab" />}
-                  {!searching && (
-                    <Icon icon="drag-handle-vertical" data-movable-handle
-                      style={{ cursor: "grab", opacity: 0.5, marginLeft: 8, userSelect: "none" }} />
-                  )}
-                </div>
-              </li>
-            )}
-          />
+          <ul ref={listRef} className="bp3-menu roam-switch-command-list"
+            style={{ overflowY: "auto", overflowX: "hidden", maxHeight: 500 }}>
+            {items.map((value) => {
+              const className = ["roam-switch-command-item",
+                drag?.uid === value.uid && "roam-switch-command-item-dragged",
+                caret?.uid === value.uid && `roam-switch-command-drop-${caret.edge}`,
+              ].filter(Boolean).join(" ");
+              return (
+                <li key={value.uid} data-switch-uid={value.uid} className={className}>
+                  <div
+                    className={`bp3-menu-item${(listProps.activeItem as Tab)?.uid === value.uid ? " bp3-active" : ""}`}
+                    style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
+                      width: "100%", padding: "10px 7px" }}
+                    onClick={() => { if (!dragRef.current && !suppressClick.current) selectTab(value); }}
+                  >
+                    <span className="roam-switch-command-title">
+                      {value.pin && <Icon icon="pin" size={12} style={{ marginRight: 6, opacity: 0.6 }} />}
+                      {highlightText(value.title, listProps.query)}
+                    </span>
+                    {currentTab?.uid === value.uid && <Icon icon="tick" aria-label="Current tab" />}
+                    {canDrag && (
+                      <span
+                        className="roam-switch-command-handle"
+                        aria-hidden="true"
+                        style={{ cursor: "grab", opacity: 0.5, marginLeft: 8, userSelect: "none", touchAction: "none" }}
+                        onClick={(event) => event.stopPropagation()}
+                        onPointerDown={(event) => {
+                          if (event.button !== 0 || dragRef.current) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setDrag({ uid: value.uid, pointerId: event.pointerId,
+                            order: tabs.map((tab) => tab.uid), drop: null });
+                        }}
+                      >
+                        <Icon icon="drag-handle-vertical" />
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         );
       }}
     />

@@ -6,6 +6,8 @@ import { renderApp } from "./stack";
 import { renderHorizontalApp } from "./extension";
 import { globalSwitchCommandOperator, renderSwitchCommand } from "./SwitchCommand";
 import { unwatchAllRoamSections, watchAllRoamSections } from "./hooks/useRememberLastEditedBlock";
+import { resolveTabMove, sameOrder, type Placement } from "./tabOrder";
+import { syncTabContextMenu } from "./contextMenu";
 
 const Keys = {
   Auto: "Auto", Tabs: "Tabs", ClientConfig: "ClientConfig",
@@ -25,9 +27,16 @@ const settingWrites = new Map<string, Promise<void>>();
 let lastSaved = "";
 let navigationVersion = 0;
 let routeUid: string | undefined;
-let requestedUid: string | undefined;
-let navigationPending = false;
-let openRequest = 0;
+// Extension-initiated opens run one at a time. `queued` holds only the newest
+// requested target (older unstarted requests are dropped), and `intent` keeps that
+// target until Roam's committed route reaches it, so a route committed by an older
+// open cannot replace the selection the user asked for last.
+type Intent = { key: string; uid?: string; retried: boolean };
+let intent: Intent | undefined;
+let queued: { uid?: string } | undefined;
+let openLoop: Promise<void> | undefined;
+const issued = new Set<string>();
+let flushOnStop: Promise<void> | undefined;
 let identity = { uid: "", admin: false, key: "" };
 const metrics = { renders: 0, writes: 0, navigations: 0, lookups: 0 };
 
@@ -86,7 +95,32 @@ function scheduleSave() {
   if (!canPersist()) return;
   pendingSave = state;
   clearTimeout(saveTimer);
+  saveTimer = undefined;
+  // localStorage is synchronous and cheap; write collaborator state immediately so a
+  // fast refresh or tab close cannot drop it. Admin settings sync through Roam, so
+  // those coalesce and are also flushed on pagehide and unload.
+  if (!identity.admin) { writeLocalSnapshot(); return; }
   saveTimer = setTimeout(() => { saveTimer = undefined; void flushTabs().catch(report); }, 150);
+}
+
+function writeLocalSnapshot() {
+  const snapshot = pendingSave;
+  if (!snapshot || identity.admin) return;
+  pendingSave = undefined;
+  const serialized = JSON.stringify(snapshot);
+  if (serialized === lastSaved) return;
+  try {
+    localStorage.setItem(identity.key, serialized);
+    lastSaved = serialized;
+    metrics.writes++;
+  } catch (error) {
+    if (!pendingSave) pendingSave = snapshot;
+    report(error);
+  }
+}
+
+function flushOnPageHide() {
+  if (pendingSave) void flushTabs().catch(report);
 }
 
 export function flushTabs(): Promise<void> {
@@ -124,6 +158,7 @@ function renderAppForConfig() {
     const { tabs, activeTab, collapsedUids } = state;
     const mode = getTabMode();
     document.querySelector(".roam-app")?.classList.toggle("roam-app-stack", mode === "stack");
+    syncTabContextMenu(mode, tabs.map(tab => tab.uid));
     renderHorizontalApp(tabs, activeTab);
     renderApp(mode, tabs, activeTab, getStackPageWidth(), collapsedUids || []);
     renderSwitchCommand(tabs, activeTab);
@@ -142,7 +177,15 @@ function commit(next: CacheTab) {
 
 function setPreference(key: string, value: any) {
   if (!alive || preferences[key] === value) return;
+  const wasStack = isStackMode();
   preferences[key] = value;
+  if (key === Keys.TabMode && wasStack && !isStackMode()) {
+    // Stack cards select tabs without moving Roam's main window. Horizontal mode
+    // shows the main window under the selected tab, so bring them back together.
+    const tab = state.activeTab;
+    navigationVersion++;
+    openTarget(tab ? tab.blockUid || tab.uid : undefined);
+  }
   writeSetting(key, value);
   if (key === Keys.StackRememberLastEditedBlock) {
     if (value) watchAllRoamSections();
@@ -155,8 +198,8 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   API = extensionAPI;
   alive = true;
   navigationVersion++;
-  routeUid = requestedUid = undefined;
-  navigationPending = false;
+  routeUid = undefined;
+  resetNavigationQueue();
   preferences = {};
   for (const key of Object.values(Keys)) preferences[key] = API.settings.get(key);
   const user = (window.roamAlphaAPI as any).user;
@@ -166,6 +209,9 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   state = readSavedState();
   lastSaved = JSON.stringify(state);
   pendingSave = undefined;
+  flushOnStop = undefined;
+  window.addEventListener("pagehide", flushOnPageHide);
+  window.addEventListener("beforeunload", flushOnPageHide);
   for (const key of Object.keys(metrics) as (keyof typeof metrics)[]) metrics[key] = 0;
 
   const add = (label: string, callback: () => void) => API.ui.commandPalette.addCommand({
@@ -177,10 +223,7 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   add("Roam Tabs: Switch Tab...", () => globalSwitchCommandOperator.open());
   add("Roam Tabs: Close Current Tab", () => { if (state.activeTab) removeTab(state.activeTab.uid); });
   add("Roam Tabs: Close Other Tabs", () => { if (state.activeTab) removeOtherTabs(state.activeTab.uid); });
-  add("Roam Tabs: Close to the right", () => {
-    const index = state.tabs.findIndex(tab => tab.uid === state.activeTab?.uid);
-    if (index >= 0) removeToTheRightTabs(index);
-  });
+  add("Roam Tabs: Close to the right", () => { if (state.activeTab) removeTabsToTheRightOf(state.activeTab.uid); });
   add("Roam Tabs: Pin", () => { if (state.activeTab) toggleTabPin(state.activeTab.uid); });
 
   API.settings.panel.create({
@@ -217,27 +260,39 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
       snapshot: () => ({...metrics, tabs: state.tabs.length, active: !!state.activeTab, mode: getTabMode(), pendingSave: !!pendingSave}),
       getState: () => JSON.parse(JSON.stringify(state)),
       getPreferences: () => ({...preferences}),
+      navigation: () => ({route: routeUid, intent: intent && {...intent}, queued: !!queued, running: !!openLoop}),
       setState: (next: CacheTab) => { navigationVersion++; commit(next); },
       setPreference, flush: flushTabs,
     };
   }
 }
 
+function resetNavigationQueue() {
+  intent = undefined;
+  queued = undefined;
+  issued.clear();
+}
+
 export function stopConfig() {
+  const wasAlive = alive;
   alive = false;
-  openRequest++;
   navigationVersion++;
+  resetNavigationQueue();
   clearTimeout(renderTimer);
   renderTimer = undefined;
   clearTimeout(saveTimer);
   saveTimer = undefined;
+  window.removeEventListener("pagehide", flushOnPageHide);
+  window.removeEventListener("beforeunload", flushOnPageHide);
+  // Start the settings write now, before later disposers await native view teardown.
+  if (wasAlive) flushOnStop = flushTabs().catch(report);
   document.querySelector(".roam-app")?.classList.remove("roam-app-stack");
   delete (window as any).__roamTabsDebug;
 }
 
 export async function disposeConfig() {
   stopConfig();
-  await Promise.all([flushTabs(), ...settingWrites.values()]);
+  await Promise.all([flushOnStop, flushTabs(), ...settingWrites.values()]);
 }
 
 export function loadTabsFromSettings(): CacheTab { return state; }
@@ -258,35 +313,57 @@ export function saveTabsToSettings(tabs: Tab[], activeTab?: Tab) { saveAndRefres
 export function getCollapsedUids(): string[] { return state.collapsedUids || []; }
 export function setCollapsedUids(collapsedUids: string[]) { commit({...state, collapsedUids}); }
 
+const keyOf = (uid?: string) => uid ?? "";
+
 function openTarget(uid?: string) {
-  if (!alive || (uid === routeUid && !navigationPending) || (navigationPending && requestedUid === uid)) return;
-  requestedUid = uid;
-  navigationPending = true;
-  const requestId = ++openRequest;
+  if (!alive) return;
+  const key = keyOf(uid);
+  if (openLoop) {
+    if (intent?.key === key) return;
+  } else if (keyOf(routeUid) === key) {
+    // Roam already shows it; any older intent is now obsolete.
+    resetNavigationQueue();
+    return;
+  }
+  intent = {key, uid, retried: false};
+  queued = {uid};
   metrics.navigations++;
-  Promise.resolve().then(async () => {
-    if (!alive || requestId !== openRequest) return;
-    if (uid) await window.roamAlphaAPI.ui.mainWindow.openBlock({block: {uid}});
-    else await window.roamAlphaAPI.ui.mainWindow.openDailyNotes();
-  }).catch(error => {
-    report(error);
-  }).finally(() => {
-    if (requestId === openRequest) {
-      navigationPending = false;
-      requestedUid = undefined;
+  runOpenQueue();
+}
+
+function runOpenQueue() {
+  if (openLoop) return;
+  openLoop = (async () => {
+    while (alive && queued) {
+      const {uid} = queued;
+      queued = undefined;
+      const key = keyOf(uid);
+      issued.add(key);
+      try {
+        if (uid) await window.roamAlphaAPI.ui.mainWindow.openBlock({block: {uid}});
+        else await window.roamAlphaAPI.ui.mainWindow.openDailyNotes();
+      } catch (error) {
+        report(error);
+        if (alive && !queued && intent?.key === key) {
+          // The optimistic selection never reached Roam; show what Roam shows.
+          resetNavigationQueue();
+          void adoptRoute(routeUid, {newTab: false, selectOnly: true});
+        }
+      }
     }
-  });
+  })().finally(() => { openLoop = undefined; });
 }
 
 export function focusTab(uid: string, options: {navigate?: boolean} = {}) {
   if (!alive) return;
   const tab = state.tabs.find(tab => tab.uid === uid);
   if (!tab) return;
-  if (state.activeTab?.uid !== uid || (options.navigate !== false && (routeUid !== (tab.blockUid || uid) || navigationPending))) {
+  const target = tab.blockUid || uid;
+  if (state.activeTab?.uid !== uid || (options.navigate !== false && (routeUid !== target || !!intent))) {
     navigationVersion++;
   }
   commit({...state, activeTab: tab});
-  if (options.navigate !== false) openTarget(tab.blockUid || tab.uid);
+  if (options.navigate !== false) openTarget(target);
 }
 export function focusOnPageTab(uid: string) {
   const tabs = state.tabs.map(tab => tab.uid === uid ? {...tab, blockUid: uid} : tab);
@@ -312,27 +389,66 @@ export function removeOtherTabs(uid: string) {
   commit({...state, tabs: state.tabs.filter(tab => tab.pin || tab.uid === uid), activeTab});
   openTarget(activeTab.blockUid || activeTab.uid);
 }
-export function removeToTheRightTabs(index: number) {
-  if (index < 0 || index >= state.tabs.length) return;
+/** Close unpinned tabs after `uid`, resolved against the current order when invoked. */
+export function removeTabsToTheRightOf(uid: string) {
+  const index = state.tabs.findIndex(tab => tab.uid === uid);
+  if (index < 0 || index + 1 >= state.tabs.length) return;
   navigationVersion++;
   const tabs = state.tabs.filter((tab, i) => i <= index || tab.pin);
   const activeTab = tabs.find(tab => tab.uid === state.activeTab?.uid) || tabs[index];
   commit({...state, tabs, activeTab});
   openTarget(activeTab?.blockUid || activeTab?.uid);
 }
+export function hasTabsToTheRightOf(uid: string): boolean {
+  const index = state.tabs.findIndex(tab => tab.uid === uid);
+  return index >= 0 && index + 1 < state.tabs.length;
+}
 export function toggleTabPin(uid: string) {
   const tabs = state.tabs.map(tab => tab.uid === uid ? {...tab, pin: !tab.pin} : tab);
   const ordered = [...tabs.filter(tab => tab.pin), ...tabs.filter(tab => !tab.pin)];
   commit({...state, tabs: ordered, activeTab: ordered.find(tab => tab.uid === state.activeTab?.uid)});
 }
+/**
+ * Reorder by UID. `expectedOrder` is the order the drag started from; a drop is
+ * ignored when the tabs changed underneath it.
+ */
+export function moveTab(draggedUid: string, targetUid: string, placement: Placement, expectedOrder?: readonly string[]): boolean {
+  if (!alive || (expectedOrder && !sameOrder(state.tabs, expectedOrder))) return false;
+  const tabs = resolveTabMove(state.tabs, draggedUid, targetUid, placement);
+  if (!tabs) return false;
+  commit({...state, tabs});
+  return true;
+}
 
 export async function handleNavigation(uid: string | undefined, newTab = false) {
   if (!alive) return;
-  const version = ++navigationVersion;
   routeUid = uid;
-  requestedUid = undefined;
-  navigationPending = false;
+  const key = keyOf(uid);
+  if (intent) {
+    if (intent.key === key) {
+      resetNavigationQueue();
+    } else if (issued.has(key) && (openLoop || queued || !intent.retried)) {
+      // An older extension open committed after a newer request. Keep the newer
+      // selection; if nothing is still running toward it, request it once more.
+      // (After that one retry, the route Roam actually shows wins.)
+      if (!openLoop && !queued) {
+        intent.retried = true;
+        queued = {uid: intent.uid};
+        runOpenQueue();
+      }
+      return;
+    } else {
+      // A navigation the extension did not request (link, back button) wins.
+      resetNavigationQueue();
+    }
+  }
   globalSwitchCommandOperator.close();
+  await adoptRoute(uid, {newTab, selectOnly: false});
+}
+
+async function adoptRoute(uid: string | undefined, options: {newTab: boolean; selectOnly: boolean}) {
+  if (!alive) return;
+  const version = ++navigationVersion;
   if (!uid) { commit({...state, activeTab: undefined}); return; }
   try {
     metrics.lookups++;
@@ -345,10 +461,14 @@ export async function handleNavigation(uid: string | undefined, newTab = false) 
     const title = page?.[":node/title"];
     if (!pageUid || typeof title !== "string") return;
     const existing = state.tabs.find(tab => tab.uid === pageUid);
+    if (options.selectOnly) {
+      commit({...state, activeTab: existing});
+      return;
+    }
     const next: Tab = {...existing, uid: pageUid, title, blockUid: uid, pin: existing?.pin || false};
     let tabs: Tab[];
     if (existing) tabs = state.tabs.map(tab => tab.uid === pageUid ? next : tab);
-    else if (newTab || isAutoOpenNewTab() || state.activeTab?.pin || !state.activeTab) tabs = [...state.tabs, next];
+    else if (options.newTab || isAutoOpenNewTab() || state.activeTab?.pin || !state.activeTab) tabs = [...state.tabs, next];
     else tabs = state.tabs.map(tab => tab.uid === state.activeTab?.uid ? next : tab);
     commit({...state, tabs, activeTab: next});
   } catch (error) {

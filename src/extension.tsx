@@ -1,31 +1,126 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "./style.less";
-import { Button, Icon, MenuItem, Menu, ContextMenu, MenuDivider } from "@blueprintjs/core";
+import { Icon, MenuItem, Menu, MenuDivider } from "@blueprintjs/core";
 import { copyToClipboard } from "./helper";
 import {
   isStackMode,
-  saveAndRefreshTabs,
   removeTab,
   removeOtherTabs,
-  removeToTheRightTabs,
+  removeTabsToTheRightOf,
+  hasTabsToTheRightOf,
   toggleTabPin,
   focusTab,
-  loadTabsFromSettings,
+  moveTab,
 } from "./config";
 import type { Tab } from "./type";
+import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
+import { insertionCaret, resolveTabMove, type Placement } from "./tabOrder";
 
 let root: ReactDOM.Root | null = null;
 let el: HTMLElement | null = null;
-let contextMenuOpen = false;
+let themeObserver: MutationObserver | null = null;
+let themeQuery: MediaQueryList | null = null;
+let themeFrame = 0;
+
+// The strip borrows Roam's own surfaces so it reads as part of the topbar and the
+// active tab merges into the page. Themes (RoamStudio included) resolve these through
+// light-dark() and theme-specific rules, so the used colors are read back from the DOM.
+// CSS fallbacks in style.less apply whenever a value cannot be read.
+function isPainted(color: string) {
+  return !!color && color !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(color);
+}
+
+function syncThemeTokens() {
+  themeFrame = 0;
+  if (!el) return;
+  const topbar = document.querySelector(".rm-topbar");
+  const canvas = document.querySelector(".roam-body-main");
+  const strip = topbar ? getComputedStyle(topbar).backgroundColor : "";
+  let page = canvas ? getComputedStyle(canvas).backgroundColor : "";
+  if (!isPainted(page)) page = getComputedStyle(document.body).backgroundColor;
+  if (isPainted(strip)) el.style.setProperty("--roam-tabs-strip-bg", strip);
+  else el.style.removeProperty("--roam-tabs-strip-bg");
+  if (isPainted(page)) el.style.setProperty("--roam-tabs-canvas-bg", page);
+  else el.style.removeProperty("--roam-tabs-canvas-bg");
+}
+
+function scheduleThemeSync() {
+  if (!themeFrame) themeFrame = requestAnimationFrame(syncThemeTokens);
+}
+
+function watchTheme() {
+  if (themeObserver) return;
+  // Theme switches arrive as stylesheet swaps (RoamStudio) or class/style changes
+  // (Roam dark mode); both are rare, and the sync is coalesced to one frame.
+  themeObserver = new MutationObserver(scheduleThemeSync);
+  themeObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+  themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  themeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  themeQuery.addEventListener("change", scheduleThemeSync);
+}
+
+function unwatchTheme() {
+  themeObserver?.disconnect();
+  themeObserver = null;
+  themeQuery?.removeEventListener("change", scheduleThemeSync);
+  themeQuery = null;
+  if (themeFrame) cancelAnimationFrame(themeFrame);
+  themeFrame = 0;
+}
 
 function closeOwnedContextMenu() {
-  if (contextMenuOpen) ContextMenu.hide();
-  contextMenuOpen = false;
+  closeTabContextMenu("horizontal");
+}
+
+// The strip lives inside Roam's topbar, between the left controls and the right
+// icons. Roam renders the topbar with React, so we only add one sibling node and
+// never touch its own children. If Roam remounts the topbar, the observer moves the
+// same node (and its React root) into the new one.
+let topbarObserver: MutationObserver | null = null;
+let observedMain: Element | null = null;
+let observedDropzone: Element | null = null;
+
+function mountIntoTopbar() {
+  if (!el) return false;
+  const topbar = document.querySelector(".roam-main .rm-topbar");
+  if (!topbar) return false;
+  if (el.parentElement === topbar) return true;
+  const spacer = topbar.querySelector(":scope > .rm-topbar__left-spacer");
+  // Take the spacer's place in the flow; fall back to just before the first right icon.
+  const anchor = spacer?.nextSibling ?? topbar.querySelector(":scope > .rm-topbar__sync");
+  topbar.insertBefore(el, anchor ?? null);
+  watchTopbar();
+  return true;
+}
+
+function watchTopbar() {
+  const main = document.querySelector(".roam-main");
+  const dropzone = el?.parentElement?.parentElement ?? null;
+  if (topbarObserver && main === observedMain && dropzone === observedDropzone) return;
+  topbarObserver?.disconnect();
+  topbarObserver = new MutationObserver(() => {
+    if (el && !el.isConnected) mountIntoTopbar();
+  });
+  // Shallow observers only: the topbar or its wrapper being replaced, not editor churn.
+  if (main) topbarObserver.observe(main, { childList: true });
+  if (dropzone && dropzone !== main) topbarObserver.observe(dropzone, { childList: true });
+  observedMain = main;
+  observedDropzone = dropzone;
+}
+
+function unwatchTopbar() {
+  topbarObserver?.disconnect();
+  topbarObserver = null;
+  observedMain = null;
+  observedDropzone = null;
 }
 
 export function disposeHorizontalApp() {
   closeOwnedContextMenu();
+  unwatchTheme();
+  unwatchTopbar();
   try {
     root?.unmount();
   } finally {
@@ -40,16 +135,20 @@ export function renderHorizontalApp(tabs: Tab[], currentTab?: Tab) {
     disposeHorizontalApp();
     return;
   }
-  const roamMain = document.querySelector(".roam-main");
-  if (!roamMain) return;
-  if (el && el.parentElement !== roamMain) disposeHorizontalApp();
   if (!el) {
     el = document.createElement("div");
     el.className = "roam-tabs";
-    roamMain.insertBefore(el, roamMain.querySelector(".roam-body-main"));
+    if (!mountIntoTopbar()) {
+      el = null;
+      return;
+    }
     root = ReactDOM.createRoot(el);
+    watchTheme();
+  } else if (!mountIntoTopbar()) {
+    return;
   }
-  root.render(<App tabs={tabs} currentTab={currentTab} />);
+  scheduleThemeSync();
+  root!.render(<App tabs={tabs} currentTab={currentTab} />);
 }
 
 function openInSidebar(uid: string) {
@@ -58,37 +157,187 @@ function openInSidebar(uid: string) {
   })).catch((error) => console.error("Roam Tabs could not open the sidebar:", error));
 }
 
-function reorderTab(draggedUid: string, targetUid: string) {
-  const current = loadTabsFromSettings();
-  if (!current || draggedUid === targetUid) return;
-  const from = current.tabs.findIndex((tab) => tab.uid === draggedUid);
-  const to = current.tabs.findIndex((tab) => tab.uid === targetUid);
-  if (from < 0 || to < 0) return;
-  const tabs = [...current.tabs];
-  const moved = { ...tabs[from], pin: tabs[to].pin };
-  tabs.splice(from, 1);
-  tabs.splice(to, 0, moved);
-  saveAndRefreshTabs(tabs, current.activeTab);
+type DropIndicator = { target: string; placement: Placement; caret: { uid: string; edge: Placement } };
+
+function TabContextMenu({ tab, count }: { tab: Tab; count: number }) {
+  return (
+    <Menu>
+      <MenuItem text="Close" onClick={() => removeTab(tab.uid)} disabled={tab.pin} />
+      <MenuItem text="Close Others" onClick={() => removeOtherTabs(tab.uid)} disabled={count === 1} />
+      {/* Resolved from the UID when chosen, never from a captured position. */}
+      <MenuItem text="Close to the Right" onClick={() => removeTabsToTheRightOf(tab.uid)} disabled={!hasTabsToTheRightOf(tab.uid)} />
+      <MenuDivider />
+      <MenuItem text="Copy Page Reference" onClick={() => copyToClipboard(`[[${tab.title}]]`)} />
+      <MenuItem text="Open in Sidebar" onClick={() => openInSidebar(tab.uid)} />
+      <MenuDivider />
+      <MenuItem text={tab.pin ? "Unpin" : "Pin"} onClick={() => toggleTabPin(tab.uid)} />
+    </Menu>
+  );
+}
+
+function openTabMenu(tab: Tab, count: number, left: number, top: number) {
+  showTabContextMenu("horizontal", tab.uid, <TabContextMenu tab={tab} count={count} />, { left, top });
 }
 
 function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
+  const container = useRef<HTMLDivElement>(null);
   const draggedUid = useRef<string | undefined>();
-  const [dropTarget, setDropTarget] = useState<string | undefined>();
+  const [drop, setDrop] = useState<DropIndicator | undefined>();
+  const activeUid = currentTab?.uid;
+  // Roving tab stop: independent of selection, so the strip stays reachable with
+  // Tab even when no tab is active (e.g. on Daily Notes).
+  const [focusUid, setFocusUid] = useState<string | undefined>(activeUid);
+  const rovingUid = tabs.some((tab) => tab.uid === focusUid) ? focusUid
+    : tabs.some((tab) => tab.uid === activeUid) ? activeUid : tabs[0]?.uid;
+  const pendingFocus = useRef<string | undefined>();
+  const [overflow, setOverflow] = useState({ start: false, end: false });
+
+  useEffect(() => { if (activeUid) setFocusUid(activeUid); }, [activeUid]);
+
   const finishDrag = () => {
     draggedUid.current = undefined;
-    setDropTarget(undefined);
+    setDrop(undefined);
   };
 
+  const focusTabElement = (uid: string | undefined) => {
+    if (!uid) return;
+    setFocusUid(uid);
+    container.current?.querySelector<HTMLElement>(`[data-tab-uid="${CSS.escape(uid)}"]`)?.focus();
+  };
+
+  // After a keyboard close, keep focus in the tablist on the neighboring tab.
+  useLayoutEffect(() => {
+    const uid = pendingFocus.current;
+    if (!uid) return;
+    pendingFocus.current = undefined;
+    focusTabElement(uid);
+  }, [tabs]);
+
+  const updateOverflow = () => {
+    const strip = container.current;
+    if (!strip) return;
+    const max = strip.scrollWidth - strip.clientWidth;
+    const next = { start: strip.scrollLeft > 1, end: max - strip.scrollLeft > 1 };
+    setOverflow((previous) => previous.start === next.start && previous.end === next.end ? previous : next);
+  };
+
+  // Keep the active tab visible when the strip overflows, without scrolling the page.
+  useEffect(() => {
+    const strip = container.current;
+    const active = strip?.querySelector<HTMLElement>(".roam-tab-active");
+    if (strip && active) {
+      const pad = 24;
+      if (active.offsetLeft - pad < strip.scrollLeft) {
+        strip.scrollLeft = Math.max(0, active.offsetLeft - pad);
+      } else if (active.offsetLeft + active.offsetWidth + pad > strip.scrollLeft + strip.clientWidth) {
+        strip.scrollLeft = active.offsetLeft + active.offsetWidth + pad - strip.clientWidth;
+      }
+    }
+    updateOverflow();
+  }, [activeUid, tabs.length]);
+
+  useEffect(() => {
+    const strip = container.current;
+    if (!strip) return;
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(strip);
+    // React's wheel listener is passive. Translate only a plain vertical wheel into
+    // horizontal strip scrolling; leave Ctrl/Cmd+wheel zoom and native horizontal
+    // (trackpad/Shift) gestures to the browser.
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * strip.clientWidth : event.deltaY;
+      const before = strip.scrollLeft;
+      strip.scrollLeft = before + delta;
+      if (strip.scrollLeft !== before) event.preventDefault();
+    };
+    strip.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+
+  const indicate = (targetUid: string, placement: Placement) => {
+    const dragged = draggedUid.current;
+    if (!dragged) return;
+    // Preview the order a drop would commit, so caret and result always agree.
+    const caret = insertionCaret(resolveTabMove(tabs, dragged, targetUid, placement), dragged);
+    if (!caret) {
+      if (drop) setDrop(undefined);
+      return;
+    }
+    if (drop?.target !== targetUid || drop.placement !== placement || drop.caret.uid !== caret.uid || drop.caret.edge !== caret.edge) {
+      setDrop({ target: targetUid, placement, caret });
+    }
+  };
+
+  const className = ["roam-tabs-container",
+    overflow.start && "roam-tabs-overflow-start",
+    overflow.end && "roam-tabs-overflow-end"].filter(Boolean).join(" ");
+
   return (
-    <div className="roam-tabs-container" aria-label="Open pages">
+    <div
+      ref={container}
+      className={className}
+      role="tablist"
+      aria-label="Open pages"
+      onScroll={updateOverflow}
+      onDragLeave={(event) => {
+        // Clear the caret once the pointer leaves the strip (not when moving between tabs).
+        const next = event.relatedTarget as Node | null;
+        if (!next || !event.currentTarget.contains(next)) setDrop(undefined);
+      }}
+    >
       {tabs.map((tab, index) => {
-        const active = tab.uid === currentTab?.uid;
+        const active = tab.uid === activeUid;
+        const tabClassName = ["roam-tab",
+          active && "roam-tab-active",
+          tab.pin && "roam-tab-pinned",
+          drop?.caret.uid === tab.uid && `roam-tab-drop-${drop.caret.edge}`].filter(Boolean).join(" ");
         return (
-          <span
+          <div
             key={tab.uid}
-            style={{ display: "inline-flex", alignItems: "center", marginRight: 4,
-              boxShadow: dropTarget === tab.uid ? "inset 2px 0 currentColor" : undefined }}
+            data-tab-uid={tab.uid}
+            className={tabClassName}
+            role="tab"
+            tabIndex={tab.uid === rovingUid ? 0 : -1}
+            aria-selected={active}
+            aria-keyshortcuts={tab.pin ? "Shift+F10" : "Delete Shift+F10"}
+            title={tab.title}
             draggable
+            onFocus={(event) => { if (event.target === event.currentTarget) setFocusUid(tab.uid); }}
+            onClick={(event) => {
+              closeOwnedContextMenu();
+              if (event.shiftKey) openInSidebar(tab.uid);
+              else focusTab(tab.uid);
+            }}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              const move = (to: number) => {
+                event.preventDefault();
+                focusTabElement(tabs[Math.max(0, Math.min(tabs.length - 1, to))]?.uid);
+              };
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                focusTab(tab.uid);
+              } else if (event.key === "ArrowLeft") move(index - 1);
+              else if (event.key === "ArrowRight") move(index + 1);
+              else if (event.key === "Home") move(0);
+              else if (event.key === "End") move(tabs.length - 1);
+              else if ((event.key === "Delete" || event.key === "Backspace") && !tab.pin) {
+                event.preventDefault();
+                pendingFocus.current = (tabs[index + 1] || tabs[index - 1])?.uid;
+                removeTab(tab.uid);
+              } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+                // Keyboard path to every tab action (pin/unpin, close others, ...).
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                openTabMenu(tab, tabs.length, rect.left, rect.bottom);
+              }
+            }}
             onDragStart={(event) => {
               draggedUid.current = tab.uid;
               event.dataTransfer.effectAllowed = "move";
@@ -99,65 +348,45 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               if (!draggedUid.current) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
-              setDropTarget(tab.uid);
+              const rect = event.currentTarget.getBoundingClientRect();
+              indicate(tab.uid, event.clientX < rect.left + rect.width / 2 ? "before" : "after");
             }}
             onDrop={(event) => {
-              if (!draggedUid.current) return;
+              const dragged = draggedUid.current;
+              if (!dragged) return;
               event.preventDefault();
               event.stopPropagation();
-              reorderTab(draggedUid.current, tab.uid);
+              const rect = event.currentTarget.getBoundingClientRect();
+              const placement = drop?.target === tab.uid ? drop.placement
+                : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+              moveTab(dragged, tab.uid, placement);
               finishDrag();
             }}
             onDragEnd={finishDrag}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              contextMenuOpen = true;
-              ContextMenu.show(
-                <Menu>
-                  <MenuItem text="Close" onClick={() => removeTab(tab.uid)} disabled={tab.pin} />
-                  <MenuItem text="Close Others" onClick={() => removeOtherTabs(tab.uid)} disabled={tabs.length === 1} />
-                  <MenuItem text="Close to the Right" onClick={() => removeToTheRightTabs(index)} disabled={index + 1 >= tabs.length} />
-                  <MenuDivider />
-                  <MenuItem text="Copy Page Reference" onClick={() => copyToClipboard(`[[${tab.title}]]`)} />
-                  <MenuItem text="Open in Sidebar" onClick={() => openInSidebar(tab.uid)} />
-                  <MenuDivider />
-                  <MenuItem text={tab.pin ? "Unpin" : "Pin"} onClick={() => toggleTabPin(tab.uid)} />
-                </Menu>,
-                { left: event.clientX, top: event.clientY },
-                () => { contextMenuOpen = false; }
-              );
+              openTabMenu(tab, tabs.length, event.clientX, event.clientY);
             }}
           >
-            <Button
-              className={`roam-tab${active ? " roam-tab-active" : ""}`}
-              intent={active ? "primary" : "none"}
-              outlined
-              small
-              style={{ marginRight: 0 }}
-              title={tab.title}
-              aria-pressed={active}
-              onClick={(event) => {
-                closeOwnedContextMenu();
-                if (event.shiftKey) openInSidebar(tab.uid);
-                else focusTab(tab.uid);
-              }}
-              text={<span style={{ display: "inline-block", whiteSpace: "nowrap", overflow: "hidden",
-                textOverflow: "ellipsis", minWidth: 100, maxWidth: 200 }}>{tab.title}</span>}
-            />
-            <Button
-              minimal
-              small
-              icon={<Icon icon={tab.pin ? "pin" : "small-cross"} />}
+            <span className="roam-tab-title">{tab.title}</span>
+            <button
+              type="button"
+              className="roam-tab-action"
+              tabIndex={-1}
+              draggable={false}
               aria-label={`${tab.pin ? "Unpin" : "Close"} ${tab.title}`}
-              title={tab.pin ? "Unpin tab" : "Close tab"}
+              title={tab.pin ? "Unpin tab" : "Close tab (Delete)"}
+              onMouseDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 if (tab.pin) toggleTabPin(tab.uid);
                 else removeTab(tab.uid);
               }}
-            />
-          </span>
+            >
+              <Icon icon={tab.pin ? "pin" : "small-cross"} size={tab.pin ? 12 : 14} />
+            </button>
+          </div>
         );
       })}
     </div>
