@@ -96,8 +96,10 @@ export const PageCard = ({ item, index, total }: PageCardProps) => {
   }, []);
 
   useLayoutEffect(() => {
-    rendererRef.current?.show(shouldMount ? { uid: item.blockUid || item.id, page: !item.blockUid || item.blockUid === item.id } : null);
-  }, [shouldMount, item.id, item.blockUid]);
+    // A block tab's id is a block UID, so only its page (not its id) renders as a page.
+    const pageUid = item.pageUid || item.id;
+    rendererRef.current?.show(shouldMount ? { uid: item.blockUid || pageUid, page: !item.blockUid || item.blockUid === pageUid } : null);
+  }, [shouldMount, item.id, item.pageUid, item.blockUid]);
 
   // Keep a card alive throughout text selection, focus, and IME composition.
   // Document pointer listeners exist only for an interaction begun in this card.

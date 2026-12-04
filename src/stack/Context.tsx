@@ -22,7 +22,7 @@ export const StackApp = (props: {
   const scrollToRef = useRef<(index: number) => void>(() => {});
   const enabled = !!props.currentTab;
   const stack = useMemo(() => props.tabs.map((tab) => ({
-    id: tab.uid, title: tab.title, blockUid: tab.blockUid || tab.uid, pin: tab.pin,
+    id: tab.uid, title: tab.title, blockUid: tab.blockUid || tab.uid, pageUid: tab.pageUid, pin: tab.pin,
   })), [props.tabs]);
   const collapsedSet = useMemo(() => new Set(props.collapsedUids || []), [props.collapsedUids]);
   const pageWidth = Math.max(CONSTANTS.SPINE_WIDTH + 100, props.pageWidth || 650);

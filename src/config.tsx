@@ -64,6 +64,7 @@ function normalize(value: any): CacheTab {
       ...tab,
       title: typeof tab.title === "string" ? tab.title : tab.uid,
       blockUid: typeof tab.blockUid === "string" && tab.blockUid ? tab.blockUid : tab.uid,
+      pageUid: typeof tab.pageUid === "string" && tab.pageUid && tab.pageUid !== tab.uid ? tab.pageUid : undefined,
       pin: tab.pin === true,
     }));
   const activeTab = tabs.find(tab => tab.uid === value?.activeTab?.uid);
@@ -446,6 +447,15 @@ export async function handleNavigation(uid: string | undefined, newTab = false) 
   await adoptRoute(uid, {newTab, selectOnly: false});
 }
 
+/** Label for a block tab: the block's text with Roam markup reduced, else its page title. */
+function blockTabTitle(text: unknown, pageTitle: string): string {
+  const plain = typeof text === "string"
+    ? text.replace(/\{\{\[\[(\w+)\]\]\}\}/g, "$1").replace(/\[\[|\]\]|\(\(|\)\)|\*\*|__|\^\^|~~/g, "").replace(/\s+/g, " ").trim()
+    : "";
+  if (!plain) return pageTitle;
+  return plain.length > 60 ? `${plain.slice(0, 59)}…` : plain;
+}
+
 async function adoptRoute(uid: string | undefined, options: {newTab: boolean; selectOnly: boolean}) {
   if (!alive) return;
   const version = ++navigationVersion;
@@ -453,21 +463,43 @@ async function adoptRoute(uid: string | undefined, options: {newTab: boolean; se
   try {
     metrics.lookups++;
     const entity = await (window.roamAlphaAPI.data.async as any).pull(
-      "[:block/uid :node/title {:block/page [:block/uid :node/title]}]", [":block/uid", uid]
+      "[:block/uid :node/title :block/string {:block/page [:block/uid :node/title]}]", [":block/uid", uid]
     );
     if (!alive || version !== navigationVersion) return;
-    const page = entity?.[":node/title"] !== undefined ? entity : entity?.[":block/page"];
+    const isPage = entity?.[":node/title"] !== undefined;
+    const page = isPage ? entity : entity?.[":block/page"];
     const pageUid = page?.[":block/uid"];
     const title = page?.[":node/title"];
     if (!pageUid || typeof title !== "string") return;
-    const existing = state.tabs.find(tab => tab.uid === pageUid);
+    const pageOf = (tab: Tab) => tab.pageUid || tab.uid;
+    const active = state.tabs.find(tab => tab.uid === state.activeTab?.uid);
+    // A tab whose identity is this exact route (a block tab, or the page tab).
+    const exact = state.tabs.find(tab => tab.uid === uid);
     if (options.selectOnly) {
-      commit({...state, activeTab: existing});
+      commit({...state, activeTab: exact || state.tabs.find(tab => tab.uid === pageUid)});
       return;
     }
-    const next: Tab = {...existing, uid: pageUid, title, blockUid: uid, pin: existing?.pin || false};
+    if (exact) {
+      const next: Tab = {...exact, blockUid: uid, ...(isPage ? {title} : {})};
+      commit({...state, tabs: state.tabs.map(tab => tab === exact ? next : tab), activeTab: next});
+      return;
+    }
+    if (options.newTab && !isPage) {
+      // Ctrl/Cmd+click on a block (bullet, block ref, zoom path): the block gets its
+      // own tab even when its page already has one, keyed by the block UID.
+      const next: Tab = {uid, pageUid, title: blockTabTitle(entity?.[":block/string"], title), blockUid: uid, pin: false};
+      commit({...state, tabs: [...state.tabs, next], activeTab: next});
+      return;
+    }
+    // Plain navigation within the active tab's page stays in that tab (so zooming
+    // inside a block tab does not jump to the page's tab); otherwise reuse the page's tab.
+    const existing = (!options.newTab && active && pageOf(active) === pageUid ? active : undefined)
+      || state.tabs.find(tab => tab.uid === pageUid);
+    const next: Tab = existing
+      ? {...existing, blockUid: uid, ...(existing.pageUid ? {} : {title})}
+      : {uid: pageUid, title, blockUid: uid, pin: false};
     let tabs: Tab[];
-    if (existing) tabs = state.tabs.map(tab => tab.uid === pageUid ? next : tab);
+    if (existing) tabs = state.tabs.map(tab => tab === existing ? next : tab);
     else if (options.newTab || isAutoOpenNewTab() || state.activeTab?.pin || !state.activeTab) tabs = [...state.tabs, next];
     else tabs = state.tabs.map(tab => tab.uid === state.activeTab?.uid ? next : tab);
     commit({...state, tabs, activeTab: next});

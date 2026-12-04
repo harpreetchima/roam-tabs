@@ -5,6 +5,8 @@ export type PageItem = {
   id: string;
   title: string;
   blockUid: string;
+  /** The page a block tab belongs to; undefined for page tabs. */
+  pageUid?: string;
   pin: boolean;
 };
 
