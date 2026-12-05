@@ -7,6 +7,7 @@ import { attachView, checkpointViews } from "./views";
 import { closeTabContextMenu } from "../contextMenu";
 import { isSplitResizing, setSplitResizing } from "./resizeState";
 import { trackPaneWidth } from "./widthSync";
+import { applyTopbar, paneTracks, scheduleTopbarSync, syncTopbar, unwatchTopbar, watchTopbar } from "./topbar";
 
 const MIN_WIDTH = 240;
 const GUTTER = 6;
@@ -132,8 +133,10 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
     next[index + 1] -= bounded;
     return next;
   }
+  // Column widths, not header widths: the edge headers are inset from their columns
+  // to clear Roam's topbar controls.
   function sizes() {
-    return Array.from(host.querySelectorAll(".rt-pane-header"), h => h.getBoundingClientRect().width);
+    return main ? paneTracks(main, panes.length) : [];
   }
   function activateDrag(current: DragState) {
     if (!main || !visible) return false;
@@ -237,18 +240,28 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
     onDoubleClick={() => setPaneWidths(ids, panes.map(() => 1))}
     onKeyDown={e => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      e.preventDefault(); setPaneWidths(ids, adjust(sizes(), e.key === "ArrowLeft" ? -24 : 24));
+      e.preventDefault();
+      const widths = sizes();
+      if (widths.length === panes.length) setPaneWidths(ids, adjust(widths, e.key === "ArrowLeft" ? -24 : 24));
     }} />;
 }
 
 function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
+  // New or reordered edge headers take the current topbar insets before they paint;
+  // the frame after re-checks them against the new column widths.
+  useLayoutEffect(() => {
+    applyTopbar();
+    scheduleTopbarSync();
+  });
+  const last = workspace.panes.length - 1;
   return <>
     <div className="rt-resize-shield" ref={bindShield} />
     {workspace.panes.map((pane, i) => {
       const native = pane.id === workspace.nativePaneId;
       const col = 2 * i + 1;
       return <Fragment key={pane.id}>
-        <header data-pane-id={pane.id} className="rt-pane-header roam-tabs" tabIndex={-1}
+        <header data-pane-id={pane.id} tabIndex={-1}
+          className={["rt-pane-header roam-tabs", i === 0 && "rt-pane-header-first", i === last && "rt-pane-header-last"].filter(Boolean).join(" ")}
           data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Pane ${i + 1}`}>
           {!native && <div className="rt-history">
             <button aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)}>‹</button>
@@ -258,7 +271,7 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
           <button aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}>×</button>
         </header>
         {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
-        {i < workspace.panes.length - 1 && <Splitter panes={workspace.panes} index={i} />}
+        {i < last && <Splitter panes={workspace.panes} index={i} />}
       </Fragment>;
     })}
   </>;
@@ -282,6 +295,7 @@ function syncWidth() {
 
 function paint() {
   if (!root || !main) return;
+  const wasVisible = visible;
   const wide = isWide();
   if (wide !== visible) closeTabContextMenu("horizontal");
   if (!wide) cancelActiveDrag?.();
@@ -299,6 +313,8 @@ function paint() {
     main.style.removeProperty("--rt-native-col");
     if (state.focusedPaneId !== state.nativePaneId) markPane(state.nativePaneId);
   }
+  // Place the headers beside Roam's topbar controls before the split's first frame.
+  if (wide !== wasVisible) syncTopbar();
   root.render(<Layout workspace={state} wide={wide} />);
 }
 
@@ -310,6 +326,7 @@ export function disposeSplit() {
   cancelAnimationFrame(focusFrame);
   focusFrame = 0;
   observer?.disconnect(); observer = null;
+  unwatchTopbar();
   window.removeEventListener("resize", syncWidth);
   main?.removeEventListener("pointerdown", focusFromEvent, true);
   main?.removeEventListener("focusin", focusFromEvent, true);
@@ -336,6 +353,7 @@ export function renderSplit(mode: string, next: Workspace) {
     host.className = "rt-split-root";
     main.append(host);
     root = ReactDOM.createRoot(host);
+    watchTopbar(main, host);
     observer = new ResizeObserver(syncWidth);
     observer.observe(main);
     window.addEventListener("resize", syncWidth);

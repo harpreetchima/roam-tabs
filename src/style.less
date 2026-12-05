@@ -741,10 +741,15 @@
 }
 
 // Keep Roam's native article and topbar in their original React tree.
+//
+// Row 1 is Roam's topbar, spanning every column. Each pane header sits in that same
+// row over its own column, the way the single strip shares the bar when one pane is
+// open: the first header is inset past Roam's left controls and the last one stops
+// before the right icons (split/topbar.ts measures both). Row 2 holds the panes.
 .rt-split-root { display: none; }
 .roam-main.rt-split {
   display: grid !important;
-  grid-template-rows: auto 35px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   grid-auto-rows: 0;
   // Roam / Roam Studio set `transition: all` on .roam-main for sidebar animations;
   // since Chromium interpolates grid-template-columns, that restarts a transition on
@@ -755,7 +760,7 @@
   .rm-topbar > .roam-tabs { display: none; }
   .rm-topbar:has(> .roam-tabs) > .rm-topbar__left-spacer { flex: 1 1 auto; }
   > .roam-body-main {
-    grid-row: 3;
+    grid-row: 2;
     grid-column: var(--rt-native-col);
     min-width: 0;
     min-height: 0;
@@ -765,20 +770,44 @@
     .rm-article-wrapper, .roam-article { transition: none !important; }
   }
   > .rt-split-root { display: contents; }
+
+  // Too little room beside Roam's controls (wide right-hand icons, a narrow edge
+  // pane): the headers take their own row rather than shrink out of sight.
+  &.rt-split-two-row {
+    grid-template-rows: auto 35px minmax(0, 1fr);
+    > .roam-body-main, .rt-pane { grid-row: 3; }
+    .rt-pane-header.roam-tabs {
+      grid-row: 2;
+      margin: 0;
+      background: var(--roam-tabs-surface);
+    }
+    .rt-splitter { grid-row: 2 / 4; }
+  }
 }
 .rt-pane-header.roam-tabs {
-  grid-row: 2;
+  grid-row: 1;
+  // Stretched to the topbar row, never sized by its contents, so the bar keeps its height.
+  contain: size;
+  // A header squeezed mid-drag clips its buttons instead of spilling onto Roam's controls.
+  overflow: clip;
   margin: 0;
-  background: var(--roam-tabs-surface);
+  // Above the bar's background (and a theme's z-index on it), like the single strip.
+  z-index: calc(var(--rt-topbar-z, 0) + 1);
+  // Transparent so the live topbar shows through; the hairline matches the bar's own.
+  background: transparent;
   box-shadow: inset 0 -1px var(--roam-tabs-hairline);
+  &.rt-pane-header-first { margin-left: var(--rt-topbar-left, 0px); }
+  &.rt-pane-header-last { margin-right: var(--rt-topbar-right, 0px); }
   &[data-focused="true"] .roam-tab-active .roam-tab-title {
     text-decoration: underline;
     text-decoration-color: var(--roam-tabs-accent);
     text-underline-offset: 4px;
   }
   &[data-focused="false"] .roam-tab-active { color: var(--roam-tabs-fg-muted); }
-  .rt-history { display: flex; }
+  // Only the scrolling tab list gives up width when an edge header is inset.
+  .rt-history { display: flex; flex: none; }
   > button, .rt-history button {
+    flex: none;
     align-self: center;
     background: transparent;
     color: var(--roam-tabs-fg-muted);
@@ -792,7 +821,7 @@
   }
 }
 .rt-pane {
-  grid-row: 3;
+  grid-row: 2;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -825,10 +854,12 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--roam-tabs-accent) 45%, transparent);
   background: color-mix(in srgb, var(--roam-tabs-accent) 6%, transparent);
 }
+// Runs from the top of the topbar row through the panes, separating the headers too.
+// It never lies over Roam's controls: those sit inside the edge columns' insets.
 .rt-splitter {
   position: relative;
-  z-index: 2;
-  grid-row: 2 / 4;
+  z-index: calc(var(--rt-topbar-z, 0) + 2);
+  grid-row: 1 / 3;
   cursor: col-resize;
   touch-action: none;
   user-select: none;

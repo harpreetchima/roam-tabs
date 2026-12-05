@@ -15,7 +15,7 @@
 Initial public release of **Roam Tabs for Roam Studio**, forked from [`dive2Pro/roam-tabs`](https://github.com/dive2Pro/roam-tabs).
 
 ### Added
-- Multi-column horizontal split panes (**Split Right**, resizable splitters, per-pane connected tab headers, cross-pane tab drag-and-drop, isolated embedded navigation, per-pane `‹`/`›` history, scroll/focus restoration, and native-pane promotion).
+- Multi-column horizontal split panes (**Split Right**, resizable splitters, per-pane connected tab headers sharing Roam's single topbar row, cross-pane tab drag-and-drop, isolated embedded navigation, per-pane `‹`/`›` history, scroll/focus restoration, and native-pane promotion).
 - Dedicated block tabs when `Ctrl/Cmd + clicking` on a block bullet, block ref, or zoom path.
 - Single-row `.rm-topbar` integration placing tabs inline between left navigation controls and right topbar icons.
 - Connected browser-tab styling adapting automatically to Roam Studio, Omarchy, and default Roam in light and dark modes (with `--roam-tabs-hairline` override support).

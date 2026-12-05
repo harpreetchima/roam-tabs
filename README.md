@@ -31,7 +31,7 @@ Browser-style tabs and stack mode for Roam Research, integrated directly into Ro
 
 ### Split Panes (Multi-Column View)
 
-View multiple pages side-by-side with independent tab strips, inspired by Obsidian:
+View multiple pages side-by-side with independent tab strips, inspired by Obsidian. Each pane's tabs sit in Roam's topbar row above that pane, between Roam's left and right controls, just like the single strip:
 
 - **Split a Pane:** Right-click any tab → **Split Right**, run `Roam Tabs: Split Right` from the Command Palette, or `Ctrl/Cmd + Alt + click` a link.
 - **Native + Embedded Hybrid:** The primary pane stays Roam's native view (so Daily Notes, Graph Overview, All Pages, and Roam Depot stay live beside your other panes), while secondary panes render live editable Roam pages/blocks with isolated link clicks, `Ctrl/Cmd + click` and middle-click new tabs, `Ctrl/Cmd + O`, and per-pane `‹`/`›` history buttons.
