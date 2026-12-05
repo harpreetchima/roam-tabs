@@ -5,18 +5,28 @@ import { closePane, markPane, navigateEmbedded, paneHistory, paneIsFocused, setP
 import { activeTab, type Pane, type Workspace } from "./model";
 import { attachView, checkpointViews } from "./views";
 import { closeTabContextMenu } from "../contextMenu";
+import { isSplitResizing, setSplitResizing } from "./resizeState";
 
 const MIN_WIDTH = 240;
 const GUTTER = 6;
+const DRAG_THRESHOLD = 3;
+const HEAVY_FRAME_MS = 24;
 let host: HTMLDivElement | null = null;
 let main: HTMLElement | null = null;
+let shield: HTMLDivElement | null = null;
 let root: ReactDOM.Root | null = null;
 let observer: ResizeObserver | null = null;
 let state: Workspace;
 let visible = false;
+let cancelActiveDrag: (() => void) | undefined;
 let focusFrame = 0;
 
 export function splitVisible() { return visible; }
+
+function bindShield(el: HTMLDivElement | null) {
+  shield = el;
+  if (el) el.hidden = !isSplitResizing();
+}
 
 export function focusPaneElement(id: string) {
   cancelAnimationFrame(focusFrame);
@@ -42,8 +52,11 @@ function focusFromEvent(event: Event) {
 }
 
 function columns(ratios: number[]) {
-  const total = ratios.reduce((sum, fr) => sum + fr, 0);
-  return ratios.map(fr => `minmax(${MIN_WIDTH}px, ${100 * fr / total}fr)`).join(` ${GUTTER}px `);
+  return ratios.map(fr => `minmax(${MIN_WIDTH}px, ${fr}fr)`).join(` ${GUTTER}px `);
+}
+
+function pixelColumns(widths: number[]) {
+  return widths.map(w => `${w}px`).join(` ${GUTTER}px `);
 }
 
 function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visible: boolean}) {
@@ -62,23 +75,48 @@ function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visi
     aria-label={tab?.title || "Pane"}><div className="roam-article" ref={leaf} /></section>;
 }
 
+type DragState = {
+  pointer: number;
+  x: number;
+  el: HTMLDivElement;
+  active: boolean;
+  widths: number[];
+  pendingDelta: number;
+  appliedDelta: number;
+  commitNow: number;
+  lastFrameMs: number;
+  skippedFrame: boolean;
+};
+
 function Splitter({panes, index}: {panes: Pane[]; index: number}) {
-  const drag = useRef<{pointer: number; x: number; widths: number[]; delta: number; el: HTMLDivElement}>();
+  const drag = useRef<DragState>();
+  const frame = useRef(0);
   const ids = panes.map(p => p.id);
   const signature = JSON.stringify(ids);
-  function clearDragVisual(current?: {el: HTMLDivElement}) {
-    if (current) {
-      current.el.style.transform = "";
-      delete current.el.dataset.dragging;
-    }
-    main?.classList.remove("rt-resizing");
+  function endDrag(current: DragState, applyFinalLayout?: () => void) {
+    cancelActiveDrag = undefined;
+    current.el.style.transform = "";
+    delete current.el.dataset.dragging;
+    if (shield) shield.hidden = true;
+    applyFinalLayout?.();
+    if (current.active) setSplitResizing(false);
   }
   useLayoutEffect(() => () => {
-    clearDragVisual(drag.current);
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    const current = drag.current;
     drag.current = undefined;
+    if (current) {
+      endDrag(current, () => {
+        if (main && visible) main.style.gridTemplateColumns = columns(state.panes.map(p => p.fr));
+      });
+    }
   }, [signature]);
   function clampDelta(widths: number[], delta: number) {
-    return Math.max(MIN_WIDTH - widths[index], Math.min(widths[index + 1] - MIN_WIDTH, delta));
+    const min = Math.ceil(MIN_WIDTH - widths[index]);
+    const max = Math.floor(widths[index + 1] - MIN_WIDTH);
+    if (min > max) return 0;
+    return Math.max(min, Math.min(max, Math.round(delta)));
   }
   function adjust(widths: number[], delta: number) {
     const next = widths.slice();
@@ -90,36 +128,101 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
   function sizes() {
     return Array.from(host.querySelectorAll(".rt-pane-header"), h => h.getBoundingClientRect().width);
   }
+  function activateDrag(current: DragState) {
+    if (!main || !visible) return false;
+    const widths = sizes();
+    if (widths.length !== panes.length) return false;
+    current.widths = widths;
+    current.active = true;
+    setSplitResizing(true);
+    current.el.dataset.dragging = "true";
+    if (shield) shield.hidden = false;
+    return true;
+  }
+  function scheduleFrame() {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame((now) => {
+      frame.current = 0;
+      const active = drag.current;
+      if (!main || !active || !active.active) return;
+      if (active.commitNow) {
+        active.lastFrameMs = now - active.commitNow;
+        active.commitNow = 0;
+      }
+      if (active.pendingDelta === active.appliedDelta) {
+        active.skippedFrame = false;
+        active.el.style.transform = "";
+        return;
+      }
+      // If a grid reflow exceeds one frame, skip a single reflow so the GPU-translated
+      // splitter stays glued to the cursor while the panes catch up on the next frame.
+      if (!active.skippedFrame && active.lastFrameMs > HEAVY_FRAME_MS) {
+        active.skippedFrame = true;
+        scheduleFrame();
+        return;
+      }
+      active.skippedFrame = false;
+      active.appliedDelta = active.pendingDelta;
+      active.commitNow = now;
+      active.el.style.transform = "";
+      // Direct pixel gridTemplateColumns avoids inherited custom-property style cascades
+      // and keeps untouched panes at bit-identical widths during live resize.
+      main.style.gridTemplateColumns = pixelColumns(adjust(active.widths, active.appliedDelta));
+      scheduleFrame();
+    });
+  }
   function finish(save: boolean) {
     const current = drag.current;
     drag.current = undefined;
-    clearDragVisual(current);
-    if (save && current && current.delta !== 0) {
-      const next = adjust(current.widths, current.delta);
-      if (main && visible) main.style.setProperty("--rt-cols", columns(next));
-      setPaneWidths(ids, next);
-    }
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    if (!current) return;
+    const next = save && current.active && current.pendingDelta !== 0
+      ? adjust(current.widths, current.pendingDelta)
+      : undefined;
+    endDrag(current, current.active ? () => {
+      if (main && visible) {
+        main.style.gridTemplateColumns = columns(next || state.panes.map(p => p.fr));
+      }
+    } : undefined);
+    if (next) setPaneWidths(ids, next);
   }
   return <div className="rt-splitter" role="separator" aria-label={`Resize panes ${index + 1} and ${index + 2}`}
     aria-orientation="vertical" aria-valuenow={Math.round(100 * panes[index].fr / (panes[index].fr + panes[index + 1].fr))}
     tabIndex={0} style={{gridColumn: 2 * index + 2}}
     onPointerDown={e => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !main || !visible || drag.current) return;
       e.preventDefault();
-      const widths = sizes();
       const el = e.currentTarget;
-      drag.current = {pointer: e.pointerId, x: e.clientX, widths, delta: 0, el};
-      el.dataset.dragging = "true";
-      main?.classList.add("rt-resizing");
+      drag.current = {
+        pointer: e.pointerId,
+        x: e.clientX,
+        el,
+        active: false,
+        widths: [],
+        pendingDelta: 0,
+        appliedDelta: 0,
+        commitNow: 0,
+        lastFrameMs: 0,
+        skippedFrame: false,
+      };
+      cancelActiveDrag = () => finish(false);
       el.setPointerCapture(e.pointerId);
     }}
     onPointerMove={e => {
       const current = drag.current;
       if (!current || current.pointer !== e.pointerId) return;
-      const bounded = clampDelta(current.widths, e.clientX - current.x);
-      current.delta = bounded;
-      // GPU-composited preview avoids per-pixel reflow of heavy Roam DOM trees.
-      current.el.style.transform = `translate3d(${bounded}px, 0, 0)`;
+      const raw = e.clientX - current.x;
+      if (!current.active) {
+        if (Math.abs(raw) < DRAG_THRESHOLD) return;
+        if (!activateDrag(current)) { finish(false); return; }
+      }
+      const bounded = clampDelta(current.widths, raw);
+      if (bounded === current.pendingDelta) return;
+      current.pendingDelta = bounded;
+      const offset = bounded - current.appliedDelta;
+      current.el.style.transform = offset ? `translate3d(${offset}px, 0, 0)` : "";
+      scheduleFrame();
     }}
     onPointerUp={e => { if (drag.current?.pointer === e.pointerId) finish(true); }}
     onLostPointerCapture={() => { if (drag.current) finish(false); }}
@@ -132,23 +235,26 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
 }
 
 function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
-  return <>{workspace.panes.map((pane, i) => {
-    const native = pane.id === workspace.nativePaneId;
-    const col = 2 * i + 1;
-    return <Fragment key={pane.id}>
-      <header data-pane-id={pane.id} className="rt-pane-header roam-tabs" tabIndex={-1}
-        data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Pane ${i + 1}`}>
-        {!native && <div className="rt-history">
-          <button aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)}>‹</button>
-          <button aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)}>›</button>
-        </div>}
-        <TabStrip tabs={pane.tabs} currentTab={activeTab(pane)} paneId={pane.id} />
-        <button aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}>×</button>
-      </header>
-      {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
-      {i < workspace.panes.length - 1 && <Splitter panes={workspace.panes} index={i} />}
-    </Fragment>;
-  })}</>;
+  return <>
+    <div className="rt-resize-shield" ref={bindShield} />
+    {workspace.panes.map((pane, i) => {
+      const native = pane.id === workspace.nativePaneId;
+      const col = 2 * i + 1;
+      return <Fragment key={pane.id}>
+        <header data-pane-id={pane.id} className="rt-pane-header roam-tabs" tabIndex={-1}
+          data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Pane ${i + 1}`}>
+          {!native && <div className="rt-history">
+            <button aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)}>‹</button>
+            <button aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)}>›</button>
+          </div>}
+          <TabStrip tabs={pane.tabs} currentTab={activeTab(pane)} paneId={pane.id} />
+          <button aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}>×</button>
+        </header>
+        {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
+        {i < workspace.panes.length - 1 && <Splitter panes={workspace.panes} index={i} />}
+      </Fragment>;
+    })}
+  </>;
 }
 
 function isWide() {
@@ -166,14 +272,18 @@ function paint() {
   if (!root || !main) return;
   const wide = isWide();
   if (wide !== visible) closeTabContextMenu("horizontal");
+  if (!wide) cancelActiveDrag?.();
   if (visible && !wide) checkpointViews();
   visible = wide;
   main.classList.toggle("rt-split", wide);
   if (wide) {
-    main.style.setProperty("--rt-cols", columns(state.panes.map(p => p.fr)));
-    main.style.setProperty("--rt-native-col", String(2 * state.panes.findIndex(p => p.id === state.nativePaneId) + 1));
+    if (!isSplitResizing()) main.style.gridTemplateColumns = columns(state.panes.map(p => p.fr));
+    const nativeCol = String(2 * state.panes.findIndex(p => p.id === state.nativePaneId) + 1);
+    if (main.style.getPropertyValue("--rt-native-col") !== nativeCol) {
+      main.style.setProperty("--rt-native-col", nativeCol);
+    }
   } else {
-    main.style.removeProperty("--rt-cols");
+    main.style.gridTemplateColumns = "";
     main.style.removeProperty("--rt-native-col");
     if (state.focusedPaneId !== state.nativePaneId) markPane(state.nativePaneId);
   }
@@ -181,20 +291,23 @@ function paint() {
 }
 
 export function disposeSplit() {
+  cancelActiveDrag?.();
   if (visible) checkpointViews();
   visible = false;
+  setSplitResizing(false);
   cancelAnimationFrame(focusFrame);
   focusFrame = 0;
   observer?.disconnect(); observer = null;
   window.removeEventListener("resize", syncWidth);
   main?.removeEventListener("pointerdown", focusFromEvent, true);
   main?.removeEventListener("focusin", focusFromEvent, true);
-  main?.classList.remove("rt-split", "rt-resizing");
-  main?.style.removeProperty("--rt-cols");
+  main?.classList.remove("rt-split");
+  if (main) main.style.gridTemplateColumns = "";
   main?.style.removeProperty("--rt-native-col");
   if (host) closeTabContextMenu("horizontal");
   root?.unmount(); root = null;
   host?.remove(); host = null;
+  shield = null;
   main = null;
 }
 
