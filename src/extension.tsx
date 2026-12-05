@@ -18,6 +18,7 @@ import {
 import type { Tab } from "./type";
 import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
 import { insertionCaret, resolveTabInsert, resolveTabMove, type Placement } from "./tabOrder";
+import { isSplitResizing, onSplitResizeEnd } from "./split/resizeState";
 
 let root: ReactDOM.Root | null = null;
 let el: HTMLElement | null = null;
@@ -256,7 +257,20 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
   useEffect(() => {
     const strip = container.current;
     if (!strip) return;
-    const observer = new ResizeObserver(updateOverflow);
+    let deferredOverflow = false;
+    const onResize = () => {
+      if (isSplitResizing()) {
+        deferredOverflow = true;
+        return;
+      }
+      updateOverflow();
+    };
+    const unsubscribeResizeEnd = onSplitResizeEnd(() => {
+      if (!deferredOverflow) return;
+      deferredOverflow = false;
+      updateOverflow();
+    });
+    const observer = new ResizeObserver(onResize);
     observer.observe(strip);
     // React's wheel listener is passive. Translate only a plain vertical wheel into
     // horizontal strip scrolling; leave Ctrl/Cmd+wheel zoom and native horizontal
@@ -273,6 +287,7 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
     strip.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       observer.disconnect();
+      unsubscribeResizeEnd();
       strip.removeEventListener("wheel", onWheel);
     };
   }, []);

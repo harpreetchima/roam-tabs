@@ -707,7 +707,7 @@
     0 18px 46px 6px rgba(16, 22, 26, 0.4);
 }
 
-.roam-app:has(.roam-sidebar-container[style^="left:"]):has(.rm-spacing--left-sidebar-closed) {
+.roam-app.roam-app-stack:has(.roam-sidebar-container[style^="left:"]):has(.rm-spacing--left-sidebar-closed) {
   .roam-stack-container {
     pointer-events: none;
   }
@@ -744,14 +744,24 @@
 .rt-split-root { display: none; }
 .roam-main.rt-split {
   display: grid !important;
-  grid-template-columns: var(--rt-cols);
   grid-template-rows: auto 35px minmax(0, 1fr);
   grid-auto-rows: 0;
+  // Roam / Roam Studio set `transition: all` on .roam-main for sidebar animations;
+  // since Chromium interpolates grid-template-columns, that restarts a transition on
+  // every drag frame and pins the splitter/panes behind the cursor until you stop.
+  transition: none !important;
 
   > .rm-files-dropzone { grid-row: 1; grid-column: 1 / -1; }
   .rm-topbar > .roam-tabs { display: none; }
   .rm-topbar:has(> .roam-tabs) > .rm-topbar__left-spacer { flex: 1 1 auto; }
-  > .roam-body-main { grid-row: 3; grid-column: var(--rt-native-col); min-width: 0; min-height: 0; }
+  > .roam-body-main {
+    grid-row: 3;
+    grid-column: var(--rt-native-col);
+    min-width: 0;
+    min-height: 0;
+    transition: none !important;
+    .roam-article { transition: none !important; }
+  }
   > .rt-split-root { display: contents; }
 }
 .rt-pane-header.roam-tabs {
@@ -784,7 +794,8 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  contain: layout style;
+  contain: strict;
+  transition: none !important;
   color: var(--rt-text);
   background-color: var(--roam-tabs-canvas-bg, var(--rs-main-background));
   font-size: var(--rt-font-size, inherit);
@@ -797,30 +808,30 @@
     padding: 24px clamp(16px, 3%, 42px) 80px;
   }
 }
-.roam-main.rt-resizing {
+.rt-resize-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
   cursor: col-resize;
   user-select: none;
-  > .roam-body-main,
-  > .rt-split-root > .rt-pane {
-    pointer-events: none;
-    user-select: none;
-  }
+  &[hidden] { display: none; }
 }
 .roam-tabs-container.roam-tabs-drop-pane {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--roam-tabs-accent) 45%, transparent);
   background: color-mix(in srgb, var(--roam-tabs-accent) 6%, transparent);
 }
 .rt-splitter {
+  position: relative;
+  z-index: 2;
   grid-row: 2 / 4;
   cursor: col-resize;
   touch-action: none;
   user-select: none;
+  will-change: transform;
+  transition: none !important;
   background: linear-gradient(to right, transparent 2px, var(--rs-card-ring, color-mix(in srgb, currentColor 20%, transparent)) 2px 3px, transparent 3px);
   &:hover, &:focus-visible { background-color: color-mix(in srgb, var(--rs-accent, #2d72d2) 25%, transparent); }
   &[data-dragging="true"] {
-    position: relative;
-    z-index: 20;
-    will-change: transform;
     background: linear-gradient(to right, transparent 2px, var(--rs-accent, var(--primary-color, #2d72d2)) 2px 4px, transparent 4px);
   }
 }
