@@ -12,6 +12,7 @@ import {
   toggleTabPin,
   focusTab,
   moveTab,
+  splitRight,
 } from "./config";
 import type { Tab } from "./type";
 import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
@@ -39,10 +40,22 @@ function syncThemeTokens() {
   const strip = topbar ? getComputedStyle(topbar).backgroundColor : "";
   let page = canvas ? getComputedStyle(canvas).backgroundColor : "";
   if (!isPainted(page)) page = getComputedStyle(document.body).backgroundColor;
-  if (isPainted(strip)) el.style.setProperty("--roam-tabs-strip-bg", strip);
-  else el.style.removeProperty("--roam-tabs-strip-bg");
-  if (isPainted(page)) el.style.setProperty("--roam-tabs-canvas-bg", page);
-  else el.style.removeProperty("--roam-tabs-canvas-bg");
+  const split = document.querySelector<HTMLElement>(".rt-split-root");
+  const canvasStyle = canvas && getComputedStyle(canvas);
+  const article = canvas?.querySelector(".roam-article");
+  for (const host of [el, split]) {
+    if (!host) continue;
+    for (const [name, color] of [["strip", strip], ["canvas", page]]) {
+      const token = `--roam-tabs-${name}-bg`;
+      if (isPainted(color)) host.style.setProperty(token, color);
+      else host.style.removeProperty(token);
+    }
+  }
+  if (split && canvasStyle) {
+    split.style.setProperty("--rt-font-size", canvasStyle.fontSize);
+    split.style.setProperty("--rt-text", canvasStyle.color);
+    split.style.setProperty("--rt-font", article ? getComputedStyle(article).fontFamily : canvasStyle.fontFamily);
+  }
 }
 
 function scheduleThemeSync() {
@@ -130,7 +143,7 @@ export function disposeHorizontalApp() {
   }
 }
 
-export function renderHorizontalApp(tabs: Tab[], currentTab?: Tab) {
+export function renderHorizontalApp(tabs: Tab[], currentTab: Tab | undefined, paneId: string) {
   if (isStackMode()) {
     disposeHorizontalApp();
     return;
@@ -148,7 +161,7 @@ export function renderHorizontalApp(tabs: Tab[], currentTab?: Tab) {
     return;
   }
   scheduleThemeSync();
-  root!.render(<App tabs={tabs} currentTab={currentTab} />);
+  root!.render(<TabStrip tabs={tabs} currentTab={currentTab} paneId={paneId} />);
 }
 
 function openInSidebar(uid: string) {
@@ -159,27 +172,29 @@ function openInSidebar(uid: string) {
 
 type DropIndicator = { target: string; placement: Placement; caret: { uid: string; edge: Placement } };
 
-function TabContextMenu({ tab, count }: { tab: Tab; count: number }) {
+function TabContextMenu({ tab, count, paneId }: { tab: Tab; count: number; paneId: string }) {
   return (
     <Menu>
-      <MenuItem text="Close" onClick={() => removeTab(tab.uid)} disabled={tab.pin} />
-      <MenuItem text="Close Others" onClick={() => removeOtherTabs(tab.uid)} disabled={count === 1} />
+      <MenuItem text="Split Right" onClick={() => splitRight(paneId, tab.uid)} />
+      <MenuDivider />
+      <MenuItem text="Close" onClick={() => removeTab(tab.uid, paneId)} disabled={tab.pin} />
+      <MenuItem text="Close Others" onClick={() => removeOtherTabs(tab.uid, paneId)} disabled={count === 1} />
       {/* Resolved from the UID when chosen, never from a captured position. */}
-      <MenuItem text="Close to the Right" onClick={() => removeTabsToTheRightOf(tab.uid)} disabled={!hasTabsToTheRightOf(tab.uid)} />
+      <MenuItem text="Close to the Right" onClick={() => removeTabsToTheRightOf(tab.uid, paneId)} disabled={!hasTabsToTheRightOf(tab.uid, paneId)} />
       <MenuDivider />
       <MenuItem text="Copy Page Reference" onClick={() => copyToClipboard(`[[${tab.title}]]`)} />
       <MenuItem text="Open in Sidebar" onClick={() => openInSidebar(tab.uid)} />
       <MenuDivider />
-      <MenuItem text={tab.pin ? "Unpin" : "Pin"} onClick={() => toggleTabPin(tab.uid)} />
+      <MenuItem text={tab.pin ? "Unpin" : "Pin"} onClick={() => toggleTabPin(tab.uid, paneId)} />
     </Menu>
   );
 }
 
-function openTabMenu(tab: Tab, count: number, left: number, top: number) {
-  showTabContextMenu("horizontal", tab.uid, <TabContextMenu tab={tab} count={count} />, { left, top });
+function openTabMenu(paneId: string, tab: Tab, count: number, left: number, top: number) {
+  showTabContextMenu("horizontal", JSON.stringify([paneId, tab.uid]), <TabContextMenu paneId={paneId} tab={tab} count={count} />, { left, top });
 }
 
-function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
+export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab?: Tab; paneId: string }) {
   const container = useRef<HTMLDivElement>(null);
   const draggedUid = useRef<string | undefined>();
   const [drop, setDrop] = useState<DropIndicator | undefined>();
@@ -283,6 +298,7 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
       ref={container}
       className={className}
       role="tablist"
+      data-pane-id={paneId}
       aria-label="Open pages"
       onScroll={updateOverflow}
       onDragLeave={(event) => {
@@ -312,7 +328,7 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
             onClick={(event) => {
               closeOwnedContextMenu();
               if (event.shiftKey) openInSidebar(tab.uid);
-              else focusTab(tab.uid);
+              else focusTab(tab.uid, {paneId});
             }}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return;
@@ -322,7 +338,7 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               };
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                focusTab(tab.uid);
+                focusTab(tab.uid, {paneId});
               } else if (event.key === "ArrowLeft") move(index - 1);
               else if (event.key === "ArrowRight") move(index + 1);
               else if (event.key === "Home") move(0);
@@ -330,12 +346,12 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               else if ((event.key === "Delete" || event.key === "Backspace") && !tab.pin) {
                 event.preventDefault();
                 pendingFocus.current = (tabs[index + 1] || tabs[index - 1])?.uid;
-                removeTab(tab.uid);
+                removeTab(tab.uid, paneId);
               } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
                 // Keyboard path to every tab action (pin/unpin, close others, ...).
                 event.preventDefault();
                 const rect = event.currentTarget.getBoundingClientRect();
-                openTabMenu(tab, tabs.length, rect.left, rect.bottom);
+                openTabMenu(paneId, tab, tabs.length, rect.left, rect.bottom);
               }
             }}
             onDragStart={(event) => {
@@ -359,14 +375,14 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               const rect = event.currentTarget.getBoundingClientRect();
               const placement = drop?.target === tab.uid ? drop.placement
                 : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
-              moveTab(dragged, tab.uid, placement);
+              moveTab(dragged, tab.uid, placement, undefined, paneId);
               finishDrag();
             }}
             onDragEnd={finishDrag}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              openTabMenu(tab, tabs.length, event.clientX, event.clientY);
+              openTabMenu(paneId, tab, tabs.length, event.clientX, event.clientY);
             }}
           >
             <span className="roam-tab-title">{tab.title}</span>
@@ -380,8 +396,8 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               onMouseDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
-                if (tab.pin) toggleTabPin(tab.uid);
-                else removeTab(tab.uid);
+                if (tab.pin) toggleTabPin(tab.uid, paneId);
+                else removeTab(tab.uid, paneId);
               }}
             >
               <Icon icon={tab.pin ? "pin" : "small-cross"} size={tab.pin ? 12 : 14} />

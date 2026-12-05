@@ -25,6 +25,12 @@ Stack mode mounts exposed pages and an adjacent buffer, plus the active page and
 
 Development builds expose `window.__roamTabsDebug.snapshot()` for render/write/navigation/lookup counters. They also expose state and preference helpers for controlled testing; changing those helpers changes saved extension settings. Production builds omit this interface.
 
+## Split panes
+
+In horizontal mode, choose **Split Right** from a tab menu or run **Roam Tabs: Split Right**. Each column has its own tabs. The original Roam window keeps Daily Notes, search, Graph Overview and other global routes. Additional panes render live Roam pages and blocks. From the Daily Notes log, Split Right opens today's existing page. On an embedded page, a plain link changes the current tab, Ctrl/Cmd-click opens a tab in that column, and Shift-click keeps Roam's sidebar behavior. The arrow buttons revisit that pane's history. Ctrl/Cmd+O follows a supported reference at the editor caret.
+
+Drag a divider to resize, double-click it to equalize, or use its Left/Right arrow keys. The palette also has **Focus Next Pane**, **Focus Previous Pane** and **Close Current Pane**. Closing the native column promotes its neighbor. Stack Mode and narrow windows retain saved columns. The original topbar strip returns below 640px viewport width or when the main area has less than 240px per pane plus dividers. Version 2 settings mirror the native column into the legacy tab fields.
+
 ## Browser checks after changes
 
 Use the named `agent-browser` session attached to Phaia. Bring its bound tab forward before frame-dependent checks; background Chrome tabs can delay rendering.
@@ -35,6 +41,8 @@ Use the named `agent-browser` session attached to Phaia. Bring its bound tab for
 - In stack mode, scroll far enough to cover earlier page bodies; check they unmount, then return and verify scroll and block zoom.
 - Keep an existing block editor focused while scrolling away; it must remain mounted until focus/pointer interaction ends. Avoid changing graph content during diagnostics.
 - Switch to Daily Notes and between layouts; hidden views should release after editing ends.
-- Reload the developer extension repeatedly. There should be one horizontal or stack root, one switcher root, and no detached Blueprint overlays owned by this extension.
+- Split a page, follow an embedded link and a modified bullet click, then try Back/Forward. Open a page from global search and check the native column. Drag and double-click a divider.
+- Focus an embedded block without editing its text, close the native pane, and check the promoted page, scroll and selection. Switch to Stack Mode and back, then narrow and widen the window.
+- Reload the developer extension repeatedly. Verify one topbar strip or stack root and one switcher root. A multi-pane horizontal workspace also owns one split root. Unloading must remove all of them and any tab menu.
 
 References: [Roam developer extension API](https://roamdocs.fyi/developer-documentation/roam-depot-extension-api.md), [Roam Alpha API](https://roamdocs.fyi/developer-documentation/roam-alpha-api.md), [Roam documentation index](https://roamdocs.fyi/llms.txt).
