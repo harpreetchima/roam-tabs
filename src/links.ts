@@ -1,0 +1,136 @@
+// Resolves the Roam link under a press, for the native window and for embedded
+// panes alike, so the same element opens the same target wherever it is clicked.
+
+/** Where a link opens: the clicked tab, a new tab in the same pane, or a new pane. */
+export type LinkOpen = "current" | "tab" | "panel";
+
+// Page refs nest a `.rm-page-ref` inside a `[data-link-title][data-link-uid]` span;
+// tags carry `data-tag` themselves.
+const LINK_SELECTOR = [
+  "[data-link-uid]",
+  "[data-link-title]",
+  "[data-tag]",
+  ".rm-bullet",
+  ".rm-block-ref",
+  ".rm-ref-page-view-title",
+  ".rm-pages-title-text",
+  ".starred-pages .page",
+  ".rm-zoom-item",
+  "a[href]",
+].join(", ");
+
+/** The UID of the view a breadcrumb path belongs to, when that is known. */
+export type ZoomedUid = (path: Element) => string | undefined;
+
+export function pageUid(title: string | null | undefined) {
+  if (!title) return;
+  return window.roamAlphaAPI.data.pull("[:block/uid]", [":node/title", title])?.[":block/uid"] as string | undefined;
+}
+
+export function isPageUid(uid: string) {
+  return typeof window.roamAlphaAPI.data.pull("[:node/title]", [":block/uid", uid])?.[":node/title"] === "string";
+}
+
+function hashUid(href: string | null | undefined) {
+  const match = /^#\/app\/([^/]+)\/page\/([^/?#]+)(?:\?.*)?$/.exec(href || "");
+  try {
+    if (match && decodeURIComponent(match[1]) === window.roamAlphaAPI.graph.name) return decodeURIComponent(match[2]);
+  } catch { /* Invalid percent encoding is not a Roam route. */ }
+}
+
+function breadcrumbUid(item: Element, zoomedUid: ZoomedUid) {
+  const path = item.closest(".rm-zoom-path");
+  const viewUid = path && zoomedUid(path);
+  if (!viewUid) return;
+  const items = Array.from(path.querySelectorAll(":scope > .rm-zoom-item"));
+  const index = items.indexOf(item);
+  if (index < 0) return;
+  let node = window.roamAlphaAPI.data.pull("[:block/uid {:block/_children ...}]", [":block/uid", viewUid]) as any;
+  // Roam's overflow list keeps the trailing (nearest) ancestors visible.
+  for (let i = items.length - 1; i >= index; i--) node = node?.[":block/_children"]?.[0];
+  return node?.[":block/uid"] as string | undefined;
+}
+
+/**
+ * The block or page a link element navigates to. Block refs resolve only for an
+ * explicit open (Ctrl/Cmd, middle button): a plain click on one is Roam's to handle.
+ */
+export function linkUid(item: Element, explicit: boolean, zoomedUid: ZoomedUid): string | undefined {
+  if (item.hasAttribute("data-link-uid")) return item.getAttribute("data-link-uid") || undefined;
+  if (item.hasAttribute("data-link-title")) return pageUid(item.getAttribute("data-link-title"));
+  if (item.hasAttribute("data-tag")) return pageUid(item.getAttribute("data-tag"));
+  if (item.matches(".rm-bullet")) {
+    const uid = item.closest<HTMLElement>(".roam-block-container[data-block-uid]")?.dataset.blockUid;
+    if (uid) return uid;
+    const id = item.closest(".rm-block-main")?.querySelector('[id^="block-input-"]')?.id;
+    return id?.slice(-9);
+  }
+  if (item.matches(".rm-block-ref")) return explicit ? item.getAttribute("data-uid") || undefined : undefined;
+  if (item.matches(".rm-ref-page-view-title, .rm-pages-title-text, .starred-pages .page")) {
+    return hashUid(item.closest("a[href]")?.getAttribute("href")) || pageUid(item.textContent.trim());
+  }
+  if (item.matches(".rm-zoom-item")) return breadcrumbUid(item, zoomedUid);
+  return hashUid(item.getAttribute("href"));
+}
+
+/**
+ * How a mouse press asks to open a link, or undefined when the press is not a link
+ * open this extension handles. Shift (Roam's sidebar) and Alt alone stay with Roam.
+ */
+export function linkOpenFor(e: MouseEvent): LinkOpen | undefined {
+  if (e.shiftKey) return;
+  const modified = e.ctrlKey || e.metaKey;
+  if (e.button === 1) return "tab";
+  if (e.button !== 0) return;
+  if (e.altKey) return modified ? "panel" : undefined;
+  return modified ? "tab" : "current";
+}
+
+export type LinkRouterOptions = {
+  /** Whether this region handles `item` for this kind of open. */
+  accepts(item: Element, how: LinkOpen): boolean;
+  zoomedUid: ZoomedUid;
+  /** Opens the link; false leaves the press to Roam. */
+  open(uid: string, how: LinkOpen): boolean;
+};
+
+/**
+ * Intercepts link presses in the capture phase. Roam navigates most refs on
+ * mousedown, so those open on mousedown and the rest of that press (its click or
+ * auxclick) is swallowed even if Roam has re-rendered under the pointer since.
+ * Bullets and breadcrumbs start drags on a primary mousedown, so they open on click,
+ * as does keyboard activation, which sends a click alone. A middle press is stopped
+ * on mousedown only on a resolvable link, which leaves autoscroll everywhere else.
+ */
+export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions) {
+  let consumed: number | undefined;
+  let release: ReturnType<typeof setTimeout> | undefined;
+  const stop = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  const forget = () => { consumed = undefined; clearTimeout(release); };
+  const press = (e: MouseEvent) => {
+    if (e.type === "mousedown") forget();
+    else if (consumed === e.button) { forget(); stop(e); return; }
+    const how = linkOpenFor(e);
+    if (!how || !(e.target instanceof Element)) return;
+    const item = e.target.closest(LINK_SELECTOR);
+    if (!item || !options.accepts(item, how)) return;
+    if (e.type === "mousedown" && e.button === 0 && item.matches(".rm-bullet, .rm-zoom-item")) return;
+    const uid = linkUid(item, how !== "current", options.zoomedUid);
+    if (!uid || !options.open(uid, how)) return;
+    stop(e);
+    if (e.type === "mousedown") consumed = e.button;
+  };
+  // A press's click is dispatched in the same task as its mouseup; a press that
+  // ends without one must not swallow a later keyboard click.
+  const up = () => { if (consumed !== undefined) { clearTimeout(release); release = setTimeout(forget); } };
+  const types = ["mousedown", "click", "auxclick"] as const;
+  types.forEach(type => target.addEventListener(type, press, true));
+  target.addEventListener("mouseup", up, true);
+  target.addEventListener("keydown", forget, true);
+  return () => {
+    forget();
+    types.forEach(type => target.removeEventListener(type, press, true));
+    target.removeEventListener("mouseup", up, true);
+    target.removeEventListener("keydown", forget, true);
+  };
+}

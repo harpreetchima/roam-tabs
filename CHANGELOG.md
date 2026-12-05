@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Middle-click a link to open it in a new tab in the pane it was clicked in, in Roam's main window and in embedded panes, without browser autoscroll or a new browser tab.
+- `Ctrl/Cmd + Alt + click` a link to open it in a new split pane to the right of the clicked pane (falls back to a new tab in Stack Mode or a window too narrow for another pane).
+- **Auto-Focus New Tabs** setting and `Roam Tabs: Toggle Auto-Focus New Tabs` command. Turned off, `Ctrl/Cmd + click` and middle-click add the tab in the background without moving Roam's main window or the pane's view.
+
+### Changed
+- Roam's main window and embedded panes resolve link targets with the same rules, now including tags and title-only page refs.
+
 ## 1.0.0
 
 Initial public release of **Roam Tabs for Roam Studio**, forked from [`dive2Pro/roam-tabs`](https://github.com/dive2Pro/roam-tabs).

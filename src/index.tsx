@@ -1,5 +1,5 @@
 import { extension_helper } from "./helper";
-import { initConfig, stopConfig, disposeConfig, handleNavigation } from "./config";
+import { initConfig, stopConfig, disposeConfig, handleNavigation, openNativeLink } from "./config";
 import { disposeHorizontalApp } from "./extension";
 import { disposeSwitchCommand } from "./SwitchCommand";
 import { disposeSplit } from "./split/Layout";
@@ -28,7 +28,7 @@ async function onload({ extensionAPI }: { extensionAPI: RoamExtensionAPI }) {
     initConfig(extensionAPI);
     stopNavigation = initNavigationTracking((uid, newTab) => {
       void handleNavigation(uid, newTab);
-    });
+    }, openNativeLink);
   } catch (error) {
     await extension_helper.uninstall();
     throw error;

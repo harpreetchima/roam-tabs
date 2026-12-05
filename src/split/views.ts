@@ -1,6 +1,7 @@
 import { createEmbeddedPage, type EmbeddedPage } from "../stack/embeddedPage";
 import type { Tab } from "../type";
 import { attachPaneRouter } from "./router";
+import type { LinkOpen } from "../links";
 
 type Editor = {blockUid: string; selection: {start: number; end: number}};
 type Position = {top: number; editor?: Editor};
@@ -64,7 +65,7 @@ function restore(position: Position, resolve: () => HTMLElement | null, observe:
 }
 
 function mountView(id: string, root: HTMLElement, leaf: HTMLDivElement, canFocus: () => boolean,
-  navigate: (uid: string, newTab: boolean) => void) {
+  navigate: (uid: string, how: LinkOpen) => void) {
   let view = "";
   let disposed = false;
   let editor: Editor | undefined;

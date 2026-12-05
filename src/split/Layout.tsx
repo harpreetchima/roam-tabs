@@ -65,7 +65,7 @@ function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visi
   const view = useRef<ReturnType<typeof attachView>>();
   useLayoutEffect(() => {
     const controller = attachView(pane.id, ref.current, leaf.current, () => paneIsFocused(pane.id),
-      (uid, newTab) => navigateEmbedded(pane.id, uid, newTab));
+      (uid, how) => navigateEmbedded(pane.id, uid, how));
     view.current = controller;
     return () => { view.current = undefined; void controller.dispose(); };
   }, [pane.id]);
@@ -257,10 +257,15 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
   </>;
 }
 
+/** Whether `count` columns fit side by side; also answers before a first split. */
+export function panesFit(count: number) {
+  const area = main || document.querySelector<HTMLElement>(".roam-main");
+  const minimum = count * MIN_WIDTH + (count - 1) * GUTTER;
+  return !!area && window.innerWidth >= 640 && area.clientWidth >= minimum;
+}
+
 function isWide() {
-  if (!main || !state) return false;
-  const minimum = state.panes.length * MIN_WIDTH + (state.panes.length - 1) * GUTTER;
-  return window.innerWidth >= 640 && main.clientWidth >= minimum;
+  return !!main && !!state && panesFit(state.panes.length);
 }
 
 function syncWidth() {

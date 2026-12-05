@@ -1,3 +1,5 @@
+import { attachLinkRouter, isPageUid, type LinkOpen } from "../links";
+
 // Roam surfaces that navigate on (Ctrl/Cmd+)press. A modified press anywhere else
 // (an editor, a non-navigating menu or control) must not mark the next route as
 // "open in new tab".
@@ -38,9 +40,27 @@ export function isNavigationTarget(target: EventTarget | null): boolean {
   return !target.closest(NON_NAVIGATION_SELECTOR) && !!target.closest(NAVIGATION_TARGET_SELECTOR);
 }
 
-/** Observe committed Roam routes; subscription belongs to one extension load. */
+function routeUid(hash: string): string | undefined {
+  const parts = hash.replace(/^#\/?/, "").split("/");
+  try {
+    const graph = decodeURIComponent(parts[1] || "");
+    if (parts[0] === "app" && graph === window.roamAlphaAPI.graph.name && parts[2] === "page") {
+      return decodeURIComponent((parts[3] || "").split("?")[0]) || undefined;
+    }
+  } catch {
+    // An incomplete or malformed hash represents no active page.
+  }
+}
+
+/**
+ * Observe committed Roam routes, and open links pressed outside embedded panes
+ * with Ctrl/Cmd, Ctrl/Cmd+Alt or the middle button. `onOpenLink` returns false for
+ * a press Roam should keep; a Ctrl/Cmd press then still marks Roam's route change
+ * as a new tab. Subscriptions belong to one extension load.
+ */
 export function initNavigationTracking(
-  onNavigate: (uid: string | undefined, newTab: boolean) => void
+  onNavigate: (uid: string | undefined, newTab: boolean) => void,
+  onOpenLink: (uid: string, how: LinkOpen) => boolean
 ): () => void {
   let disposed = false;
   let lastRoute: string | undefined;
@@ -104,18 +124,27 @@ export function initNavigationTracking(
     const newTab = modifiedClick;
     if (newTab) consumedThisPress = true;
     clearIntent();
-    const parts = hash.replace(/^#\/?/, "").split("/");
-    let uid: string | undefined;
-    try {
-      const graph = decodeURIComponent(parts[1] || "");
-      if (parts[0] === "app" && graph === window.roamAlphaAPI.graph.name && parts[2] === "page") {
-        uid = decodeURIComponent((parts[3] || "").split("?")[0]) || undefined;
-      }
-    } catch {
-      // An incomplete or malformed hash represents no active page.
-    }
-    onNavigate(uid, newTab);
+    onNavigate(routeUid(hash), newTab);
   };
+
+  // Window capture runs ahead of every Roam listener, including document-level ones.
+  const stopLinks = attachLinkRouter(window, {
+    // Plain clicks stay with Roam's router; embedded panes route their own links.
+    accepts: (item, how) => how !== "current" && !item.closest(NON_NAVIGATION_SELECTOR),
+    zoomedUid: path => {
+      // Only the zoomed block's own breadcrumb, the first in the main view, maps
+      // onto the route; a page route's breadcrumbs belong to its references.
+      const body = path.closest(".roam-body-main");
+      const uid = routeUid(window.location.hash);
+      return body && uid && body.querySelector(".rm-zoom-path") === path && !isPageUid(uid) ? uid : undefined;
+    },
+    open: (uid, how) => {
+      if (disposed || !onOpenLink(uid, how)) return false;
+      // This press is handled; its pointerdown intent must not mark a later route.
+      resetPress();
+      return true;
+    },
+  });
 
   document.addEventListener("pointerdown", onPointerDown, true);
   document.addEventListener("pointerup", onPointerUp, true);
@@ -134,6 +163,7 @@ export function initNavigationTracking(
   return () => {
     if (disposed) return;
     disposed = true;
+    stopLinks();
     resetPress();
     document.removeEventListener("pointerdown", onPointerDown, true);
     document.removeEventListener("pointerup", onPointerUp, true);

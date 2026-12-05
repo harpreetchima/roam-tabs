@@ -121,23 +121,53 @@ function selectRouteTabs(pane: Pane, next: Tab, existing: Tab | undefined, newTa
 
 export const ROUTE_FIELDS = "[:block/uid :node/title :block/string {:block/page [:block/uid :node/title]}]";
 
-export function routedPane(pane: Pane, uid: string, entity: any, newTab: boolean, auto: boolean, selectOnly = false): Pane {
+export type RouteOptions = {
+  /** An explicit new-tab open: a block gets its own tab instead of zooming its page's tab. */
+  newTab?: boolean;
+  /** Auto Mode: an unpinned active tab is kept rather than replaced. */
+  auto?: boolean;
+  /** Select the target's existing tab without adding or changing tabs. */
+  selectOnly?: boolean;
+  /** False opens in the background: add a missing tab, leave selection and history alone. */
+  focus?: boolean;
+};
+
+function routeTarget(uid: string, entity: any) {
   const isPage = typeof entity?.[":node/title"] === "string";
   const page = isPage ? entity : entity?.[":block/page"];
   const pageUid = page?.[":block/uid"];
   const title = page?.[":node/title"];
-  if (!pageUid || typeof title !== "string") return pane;
+  if (!pageUid || typeof title !== "string") return;
+  return {uid, isPage, pageUid: pageUid as string, title, text: entity[":block/string"]};
+}
+
+function freshTab(target: NonNullable<ReturnType<typeof routeTarget>>, dedicated: boolean): Tab {
+  const {uid, pageUid, title, text} = target;
+  return {uid: dedicated ? uid : pageUid, blockUid: uid, pageUid: dedicated ? pageUid : undefined,
+    title: dedicated ? blockTabTitle(text, title) : title, pin: false};
+}
+
+/** The tab an explicit open creates for a route: blocks get a dedicated block tab. */
+export function routeTab(uid: string, entity: any): Tab | undefined {
+  const target = routeTarget(uid, entity);
+  return target && freshTab(target, !target.isPage);
+}
+
+export function routedPane(pane: Pane, uid: string, entity: any,
+  {newTab = false, auto = false, selectOnly = false, focus = true}: RouteOptions = {}): Pane {
+  const target = routeTarget(uid, entity);
+  if (!target) return pane;
   const exact = pane.tabs.find(t => t.uid === uid);
-  const pageTab = pane.tabs.find(t => t.uid === pageUid);
+  const pageTab = pane.tabs.find(t => t.uid === target.pageUid);
   if (selectOnly) return {...pane, activeUid: (exact || pageTab)?.uid};
   const active = activeTab(pane);
-  const dedicated = newTab && !isPage;
-  const samePage = active && (active.pageUid || active.uid) === pageUid;
+  const dedicated = newTab && !target.isPage;
+  const samePage = active && (active.pageUid || active.uid) === target.pageUid;
   const existing = exact || (!dedicated && ((!newTab && samePage && active) || pageTab)) || undefined;
+  if (!focus) return existing ? pane : {...pane, tabs: [...pane.tabs, freshTab(target, dedicated)]};
   const next: Tab = existing
-    ? {...existing, blockUid: uid, title: existing.pageUid ? existing.title : title}
-    : {uid: dedicated ? uid : pageUid, blockUid: uid, pageUid: dedicated ? pageUid : undefined,
-        title: dedicated ? blockTabTitle(entity[":block/string"], title) : title, pin: false};
+    ? {...existing, blockUid: uid, title: existing.pageUid ? existing.title : target.title}
+    : freshTab(target, dedicated);
   return remember({...pane, tabs: selectRouteTabs(pane, next, existing, newTab || auto), activeUid: next.uid});
 }
 

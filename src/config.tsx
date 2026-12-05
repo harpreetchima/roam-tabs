@@ -1,12 +1,14 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { Switch } from "@blueprintjs/core";
 import { ClientConfig } from "./ClientConfig";
 import type { CacheTab, Tab } from "./type";
 import type { RoamExtensionAPI } from "roam-types";
 import { renderApp } from "./stack";
 import { renderHorizontalApp } from "./extension";
-import { renderSplit, focusPaneElement, splitVisible } from "./split/Layout";
+import { renderSplit, focusPaneElement, panesFit, splitVisible } from "./split/Layout";
 import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, replacePane,
-  ROUTE_FIELDS, routedPane, splitPane, stepHistory, withoutPane, type Pane, type Workspace } from "./split/model";
+  ROUTE_FIELDS, routedPane, routeTab, splitPane, stepHistory, withoutPane, type Pane, type Workspace } from "./split/model";
+import type { LinkOpen } from "./links";
 import { forgetPositions, releaseForPromotion, restoreNative } from "./split/views";
 import { globalSwitchCommandOperator, renderSwitchCommand } from "./SwitchCommand";
 import { unwatchAllRoamSections, watchAllRoamSections } from "./hooks/useRememberLastEditedBlock";
@@ -17,12 +19,14 @@ const Keys = {
   Auto: "Auto", Tabs: "Tabs", ClientConfig: "ClientConfig",
   ClientCanSaveConfig: "ClientCanSaveConfig", TabMode: "TabMode",
   StackPageWidth: "StackPageWidth", StackRememberLastEditedBlock: "StackRememberLastEditedBlock",
+  AutoFocusNewTab: "AutoFocusNewTab",
 };
 
 let API: RoamExtensionAPI;
 let alive = false;
 let state = normalizeWorkspace(null);
 let preferences: Record<string, any> = {};
+const preferenceListeners = new Set<() => void>();
 let renderTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingSave: CacheTab | undefined;
@@ -174,11 +178,26 @@ function setPreference(key: string, value: any) {
     openTarget(tab ? tab.blockUid || tab.uid : undefined);
   }
   writeSetting(key, value);
+  preferenceListeners.forEach(listener => listener());
   if (key === Keys.StackRememberLastEditedBlock) {
     if (value) watchAllRoamSections();
     else unwatchAllRoamSections();
   }
   renderAppForConfig();
+}
+
+// Roam's built-in switch shows an unset setting as off. This one shows the effective
+// value (on until turned off) for admins and collaborators alike, and follows the
+// palette toggle while the settings panel is open.
+function AutoFocusSwitch() {
+  const [checked, setChecked] = useState(isAutoFocusNewTab);
+  useEffect(() => {
+    const sync = () => setChecked(isAutoFocusNewTab());
+    preferenceListeners.add(sync);
+    return () => { preferenceListeners.delete(sync); };
+  }, []);
+  return <Switch checked={checked} aria-label="Auto-Focus New Tabs"
+    onChange={event => setPreference(Keys.AutoFocusNewTab, event.currentTarget.checked)} />;
 }
 
 export function initConfig(extensionAPI: RoamExtensionAPI) {
@@ -210,6 +229,7 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   add("Tabs: Change to Horizontal Mode", () => setPreference(Keys.TabMode, "horizontal"));
   add("Roam Tabs: Change to Stack Mode", () => setPreference(Keys.TabMode, "stack"));
   add("Roam Tabs: Toggle Auto Mode", () => setPreference(Keys.Auto, !isAutoOpenNewTab()));
+  add("Roam Tabs: Toggle Auto-Focus New Tabs", () => setPreference(Keys.AutoFocusNewTab, !isAutoFocusNewTab()));
   add("Roam Tabs: Switch Tab...", () => globalSwitchCommandOperator.open());
   add("Roam Tabs: Split Right", () => splitRight(commandPane().id));
   add("Roam Tabs: Close Current Pane", () => closePane(commandPane().id));
@@ -225,6 +245,9 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
     settings: [
       { id: Keys.Auto, name: "Auto Mode", description: "Automatically open links in new tabs",
         action: { type: "switch", onChange: (event: {target: {checked: boolean}}) => setPreference(Keys.Auto, event.target.checked) } },
+      { id: Keys.AutoFocusNewTab, name: "Auto-Focus New Tabs",
+        description: "Switch to a tab opened with Ctrl/Cmd+click or middle-click. Turn off to open it in the background.",
+        action: { type: "reactComponent", component: AutoFocusSwitch } },
       { id: Keys.TabMode, name: "Tab Display Mode", description: "Horizontal tabs or stacked pages",
         action: { type: "select", items: ["horizontal", "stack"], onChange: (mode: string) => setPreference(Keys.TabMode, mode) } },
       { id: Keys.StackPageWidth, name: "Stack Page Width", description: "Width of an expanded stack page in pixels (default 650).",
@@ -273,6 +296,7 @@ export function stopConfig() {
   navigationVersion++;
   resetNavigationQueue();
   pendingPaneFocus = undefined;
+  preferenceListeners.clear();
   clearTimeout(renderTimer);
   renderTimer = undefined;
   clearTimeout(saveTimer);
@@ -292,6 +316,8 @@ export async function disposeConfig() {
 
 export function loadTabsFromSettings(): Workspace { return state; }
 export function isAutoOpenNewTab(): boolean { return preferences[Keys.Auto] === true; }
+/** Explicit new-tab opens select the new tab unless this is turned off. Default on. */
+export function isAutoFocusNewTab(): boolean { return preferences[Keys.AutoFocusNewTab] !== false; }
 export function isClientCanSaveConfig(): boolean { return !!preferences[Keys.ClientCanSaveConfig]; }
 export function getTabMode(): "horizontal" | "stack" { return preferences[Keys.TabMode] === "stack" ? "stack" : "horizontal"; }
 export function isStackMode(): boolean { return getTabMode() === "stack"; }
@@ -379,11 +405,13 @@ export function splitRight(id = state.nativePaneId, uid?: string) {
     const title = window.roamAlphaAPI.data.pull("[:node/title]", [":block/uid", daily])?.[":node/title"];
     if (typeof title === "string") tab = {uid: daily, blockUid: daily, title, pin: false};
   }
-  if (tab) {
-    const next = splitPane(state, source, tab);
-    pendingPaneFocus = next.focusedPaneId;
-    commit(next);
-  }
+  if (tab) openPane(source, tab);
+}
+
+function openPane(source: Pane, tab: Tab) {
+  const next = splitPane(state, source, tab);
+  pendingPaneFocus = next.focusedPaneId;
+  commit(next);
 }
 
 export function closePane(id: string) {
@@ -412,14 +440,50 @@ export function setPaneWidths(ids: string[], widths: number[]) {
     state.nativePaneId, state.focusedPaneId, state.collapsedUids));
 }
 
-export function navigateEmbedded(id: string, uid: string, newTab: boolean) {
+export function navigateEmbedded(id: string, uid: string, how: LinkOpen) {
+  if (id !== state.nativePaneId) openLink(id, uid, how);
+}
+
+/** A link opened outside embedded panes belongs to the native pane. */
+export function openNativeLink(uid: string, how: LinkOpen) {
+  return openLink(state.nativePaneId, uid, how);
+}
+
+/**
+ * Opens a link clicked in pane `id`: in its current tab, in a new tab (selected
+ * only with Auto-Focus New Tabs on), or in a new pane to its right. Without room
+ * for another pane, as in Stack Mode or a narrow window, a new pane falls back to a
+ * new tab. Returns false when the native pane leaves the press to Roam: a plain
+ * click (Roam's own router reports the route), or a target that does not resolve.
+ */
+function openLink(id: string, uid: string, how: LinkOpen): boolean {
   const pane = paneById(state, id);
-  if (!alive || !pane || id === state.nativePaneId) return;
+  const native = id === state.nativePaneId;
+  if (!alive || !pane || (native && how === "current")) return false;
+  let entity: any;
   try {
-    const entity = window.roamAlphaAPI.data.pull(ROUTE_FIELDS, [":block/uid", uid]);
-    const next = routedPane(pane, uid, entity, newTab, false);
-    if (next !== pane) commit(replacePane(state, next, id));
-  } catch (error) { report(error); }
+    entity = window.roamAlphaAPI.data.pull(ROUTE_FIELDS, [":block/uid", uid]);
+  } catch (error) {
+    report(error);
+    return !native;
+  }
+  const tab = routeTab(uid, entity);
+  if (!tab) return !native;
+  if (how === "panel") {
+    if (!isStackMode() && panesFit(state.panes.length + 1)) { openPane(pane, tab); return true; }
+    how = "tab";
+  }
+  const focus = how === "current" || isAutoFocusNewTab();
+  const next = routedPane(pane, uid, entity, {newTab: how === "tab", focus});
+  if (native && focus) {
+    navigationVersion++;
+    commit(replacePane(state, next, id));
+    openTarget(selected(next)?.blockUid);
+  } else if (next !== pane) {
+    // Background tabs leave Roam's main window and the pane's view where they are.
+    commit(replacePane(state, next, id));
+  }
+  return true;
 }
 
 export function paneHistory(id: string, delta: number) {
@@ -579,7 +643,8 @@ async function adoptRoute(uid: string | undefined, options: {newTab: boolean; se
     const entity = await (window.roamAlphaAPI.data.async as any).pull(ROUTE_FIELDS, [":block/uid", uid]);
     if (!alive || version !== navigationVersion || state.nativePaneId !== id) return;
     const pane = paneById(state);
-    commit(replacePane(state, routedPane(pane, uid, entity, options.newTab, isAutoOpenNewTab(), options.selectOnly)));
+    commit(replacePane(state, routedPane(pane, uid, entity,
+      {newTab: options.newTab, auto: isAutoOpenNewTab(), selectOnly: options.selectOnly})));
   } catch (error) {
     if (alive && version === navigationVersion) report(error);
   }
