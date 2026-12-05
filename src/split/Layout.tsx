@@ -1,13 +1,14 @@
 import React, { Fragment, useLayoutEffect, useRef } from "react";
 import ReactDOM from "react-dom/client";
 import { TabStrip } from "../extension";
-import { closePane, markPane, navigateEmbedded, paneHistory, paneIsFocused, setPaneWidths } from "../config";
+import { closePane, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
 import { activeTab, type Pane, type Workspace } from "./model";
 import { attachView, checkpointViews } from "./views";
 import { closeTabContextMenu } from "../contextMenu";
 import { isSplitResizing, setSplitResizing } from "./resizeState";
 import { trackPaneWidth } from "./widthSync";
 import { applyTopbar, paneTracks, scheduleTopbarSync, syncTopbar, unwatchTopbar, watchTopbar } from "./topbar";
+import { trackMouseHistory } from "./mouseHistory";
 
 const MIN_WIDTH = 240;
 const GUTTER = 6;
@@ -22,6 +23,7 @@ let state: Workspace;
 let visible = false;
 let cancelActiveDrag: (() => void) | undefined;
 let focusFrame = 0;
+let stopMouseHistory = () => {};
 
 export function splitVisible() { return visible; }
 
@@ -54,6 +56,18 @@ function focusFromEvent(event: Event) {
   const pane = event.target.closest<HTMLElement>(".rt-pane, .rt-pane-header");
   if (pane && host?.contains(pane)) markPane(pane.dataset.paneId, fromFocus);
   else if (event.target.closest(".roam-body-main")) markPane(state.nativePaneId, fromFocus);
+}
+
+// Mouse Back/Forward follows the pane under the pointer: an embedded pane's body or
+// header steps that pane, Roam's own page body keeps the browser's native history, and
+// anywhere else (the topbar, the sidebars) follows the focused pane.
+function mouseHistoryTarget(event: MouseEvent) {
+  if (!visible) return;
+  const el = event.target instanceof Element ? event.target : null;
+  const pane = el?.closest<HTMLElement>(".rt-pane, .rt-pane-header");
+  if (pane && host?.contains(pane)) return paneHistoryTarget(pane.dataset.paneId);
+  if (el?.closest(".roam-body-main")) return;
+  return paneHistoryTarget();
 }
 
 function columns(ratios: number[]) {
@@ -335,6 +349,8 @@ export function disposeSplit() {
   cancelAnimationFrame(focusFrame);
   focusFrame = 0;
   observer?.disconnect(); observer = null;
+  stopMouseHistory();
+  stopMouseHistory = () => {};
   unwatchTopbar();
   window.removeEventListener("resize", syncWidth);
   main?.removeEventListener("pointerdown", focusFromEvent, true);
@@ -368,6 +384,7 @@ export function renderSplit(mode: string, next: Workspace) {
     window.addEventListener("resize", syncWidth);
     main.addEventListener("pointerdown", focusFromEvent, true);
     main.addEventListener("focusin", focusFromEvent, true);
+    stopMouseHistory = trackMouseHistory(mouseHistoryTarget, paneHistory);
   }
   state = next;
   paint();
