@@ -27,6 +27,8 @@ const NON_NAVIGATION_SELECTOR = [
   "select",
   "[contenteditable=\"true\"]",
   ".roam-tabs",
+  ".rt-pane",
+  ".rt-pane-header",
   ".roam-tabs-switch-omnibar",
   ".bp3-context-menu",
 ].join(", ");

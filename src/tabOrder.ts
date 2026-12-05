@@ -27,6 +27,26 @@ export function resolveTabMove<T extends OrderedTab>(
   return rest.every((tab, index) => tab.uid === tabs[index].uid) ? null : rest;
 }
 
+/**
+ * Insert an incoming tab (from another pane) into `tabs` at `placement` relative
+ * to `targetUid`, or at the end of its pin group when `targetUid` is omitted.
+ */
+export function resolveTabInsert<T extends OrderedTab>(
+  tabs: readonly T[],
+  moved: T,
+  targetUid?: string,
+  placement: Placement = "after"
+): T[] {
+  const rest = tabs.filter((tab) => tab.uid !== moved.uid);
+  const pinnedCount = rest.filter((tab) => tab.pin).length;
+  let insert = targetUid ? rest.findIndex((tab) => tab.uid === targetUid) : -1;
+  if (insert < 0) insert = moved.pin ? pinnedCount : rest.length;
+  else if (placement === "after") insert += 1;
+  insert = moved.pin ? Math.min(insert, pinnedCount) : Math.max(insert, pinnedCount);
+  rest.splice(insert, 0, moved);
+  return rest;
+}
+
 /** Where to draw the insertion caret for a resolved order: one tab edge. */
 export function insertionCaret(
   order: readonly OrderedTab[] | null,

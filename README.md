@@ -25,7 +25,15 @@ Browser-style tabs and stack mode for Roam Research, integrated directly into Ro
 - **Pin Tabs:** Right-click a tab → **Pin** (or run `Roam Tabs: Pin` from the Command Palette). Pinned tabs stay grouped on the left and cannot be closed accidentally; click the pin icon to unpin.
 - **Drag & Drop Reordering:** Drag tabs left or right with an exact insertion caret. Pinned and unpinned groups stay cleanly ordered.
 - **Overflow Scrolling:** When many tabs are open, tabs shrink to a readable minimum width, edges fade cleanly, and plain mouse-wheel scrolling glides sideways without hijacking `Ctrl+wheel` zoom or trackpad gestures.
-- **Context Menu:** Right-click a tab (or press `Shift+F10` when focused) for **Close**, **Close Others**, **Close to the Right**, **Copy Page Reference**, **Open in Sidebar**, and **Pin / Unpin**.
+- **Context Menu:** Right-click a tab (or press `Shift+F10` when focused) for **Split Right**, **Close**, **Close Others**, **Close to the Right**, **Copy Page Reference**, **Open in Sidebar**, and **Pin / Unpin**.
+
+### Split Panes (Multi-Column View)
+
+View multiple pages side-by-side with independent tab strips, inspired by Obsidian:
+
+- **Split a Pane:** Right-click any tab → **Split Right**, or run `Roam Tabs: Split Right` from the Command Palette.
+- **Native + Embedded Hybrid:** The primary pane stays Roam's native view (so Daily Notes, Graph Overview, All Pages, and Roam Depot stay live beside your other panes), while secondary panes render live editable Roam pages/blocks with isolated link clicks, `Ctrl/Cmd + click` new tabs, `Ctrl/Cmd + O`, and per-pane `‹`/`›` history buttons.
+- **Cross-Pane Drag & Resize:** Drag tabs between pane headers to reorganize (moving the last tab out closes that pane cleanly), drag vertical splitters to resize (double-click to equalize), and cycle focus via `Roam Tabs: Focus Next Pane` / `Focus Previous Pane` / `Close Current Pane`.
 
 ### Stack Mode
 

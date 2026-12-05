@@ -2,6 +2,8 @@ import { extension_helper } from "./helper";
 import { initConfig, stopConfig, disposeConfig, handleNavigation } from "./config";
 import { disposeHorizontalApp } from "./extension";
 import { disposeSwitchCommand } from "./SwitchCommand";
+import { disposeSplit } from "./split/Layout";
+import { disposeSplitViews } from "./split/views";
 import { disposeStackApp } from "./stack";
 import { initNavigationTracking } from "./hooks/useOnUidChangeElementClicked";
 import { unwatchAllRoamSections } from "./hooks/useRememberLastEditedBlock";
@@ -13,6 +15,8 @@ async function onload({ extensionAPI }: { extensionAPI: RoamExtensionAPI }) {
   // Flush settings last so a slow save cannot keep overlays/listeners mounted.
   extension_helper.on_uninstall(disposeConfig);
   extension_helper.on_uninstall(disposeStackApp);
+  extension_helper.on_uninstall(disposeSplitViews);
+  extension_helper.on_uninstall(disposeSplit);
   extension_helper.on_uninstall(disposeHorizontalApp);
   extension_helper.on_uninstall(disposeSwitchCommand);
   extension_helper.on_uninstall(unwatchAllRoamSections);

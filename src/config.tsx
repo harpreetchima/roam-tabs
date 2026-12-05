@@ -4,9 +4,13 @@ import type { CacheTab, Tab } from "./type";
 import type { RoamExtensionAPI } from "roam-types";
 import { renderApp } from "./stack";
 import { renderHorizontalApp } from "./extension";
+import { renderSplit, focusPaneElement, splitVisible } from "./split/Layout";
+import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, replacePane,
+  ROUTE_FIELDS, routedPane, splitPane, stepHistory, withoutPane, type Pane, type Workspace } from "./split/model";
+import { forgetPositions, releaseForPromotion, restoreNative } from "./split/views";
 import { globalSwitchCommandOperator, renderSwitchCommand } from "./SwitchCommand";
 import { unwatchAllRoamSections, watchAllRoamSections } from "./hooks/useRememberLastEditedBlock";
-import { resolveTabMove, sameOrder, type Placement } from "./tabOrder";
+import { resolveTabInsert, resolveTabMove, sameOrder, type Placement } from "./tabOrder";
 import { syncTabContextMenu } from "./contextMenu";
 
 const Keys = {
@@ -17,7 +21,7 @@ const Keys = {
 
 let API: RoamExtensionAPI;
 let alive = false;
-let state: CacheTab = { tabs: [], collapsedUids: [] };
+let state = normalizeWorkspace(null);
 let preferences: Record<string, any> = {};
 let renderTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -27,6 +31,8 @@ const settingWrites = new Map<string, Promise<void>>();
 let lastSaved = "";
 let navigationVersion = 0;
 let routeUid: string | undefined;
+let initialRoute = true;
+let pendingPaneFocus: string | undefined;
 // Extension-initiated opens run one at a time. `queued` holds only the newest
 // requested target (older unstarted requests are dropped), and `intent` keeps that
 // target until Roam's committed route reaches it, so a route committed by an older
@@ -52,40 +58,17 @@ function writeSetting(key: string, value: any) {
   void write.then(() => { if (settingWrites.get(key) === write) settingWrites.delete(key); });
 }
 
-function normalize(value: any): CacheTab {
-  const seen = new Set<string>();
-  const tabs: Tab[] = (Array.isArray(value?.tabs) ? value.tabs : [])
-    .filter((tab: any) => {
-      if (!tab || typeof tab.uid !== "string" || !tab.uid || seen.has(tab.uid)) return false;
-      seen.add(tab.uid);
-      return true;
-    })
-    .map((tab: Tab) => ({
-      ...tab,
-      title: typeof tab.title === "string" ? tab.title : tab.uid,
-      blockUid: typeof tab.blockUid === "string" && tab.blockUid ? tab.blockUid : tab.uid,
-      pageUid: typeof tab.pageUid === "string" && tab.pageUid && tab.pageUid !== tab.uid ? tab.pageUid : undefined,
-      pin: tab.pin === true,
-    }));
-  const activeTab = tabs.find(tab => tab.uid === value?.activeTab?.uid);
-  const collapsedUids = Array.from(new Set<string>(
-    (Array.isArray(value?.collapsedUids) ? value.collapsedUids : [])
-      .filter((uid: any) => typeof uid === "string" && seen.has(uid))
-  ));
-  return { tabs, ...(activeTab ? { activeTab } : {}), collapsedUids };
-}
-
-function readSavedState(): CacheTab {
+function readSavedState() {
   if (identity.admin) {
-    return normalize(API.settings.get(identity.key) || API.settings.get(Keys.Tabs));
+    return API.settings.get(identity.key) || API.settings.get(Keys.Tabs);
   }
   if (identity.uid && preferences[Keys.ClientCanSaveConfig]) {
     try {
       const saved = localStorage.getItem(identity.key);
-      if (saved) return normalize(JSON.parse(saved));
+      if (saved) return JSON.parse(saved);
     } catch (error) { report(error); }
   }
-  return normalize(API.settings.get(Keys.ClientConfig));
+  return API.settings.get(Keys.ClientConfig);
 }
 
 function canPersist(): boolean {
@@ -159,19 +142,22 @@ function renderAppForConfig() {
     const { tabs, activeTab, collapsedUids } = state;
     const mode = getTabMode();
     document.querySelector(".roam-app")?.classList.toggle("roam-app-stack", mode === "stack");
-    syncTabContextMenu(mode, tabs.map(tab => tab.uid));
-    renderHorizontalApp(tabs, activeTab);
+    syncTabContextMenu(mode, mode === "stack" ? tabs.map(t => t.uid) :
+      state.panes.flatMap(p => p.tabs.map(t => JSON.stringify([p.id, t.uid]))));
+    renderSplit(mode, state);
+    renderHorizontalApp(tabs, activeTab, state.nativePaneId);
     renderApp(mode, tabs, activeTab, getStackPageWidth(), collapsedUids || []);
     renderSwitchCommand(tabs, activeTab);
+    if (pendingPaneFocus === state.focusedPaneId) focusPaneElement(pendingPaneFocus);
+    pendingPaneFocus = undefined;
     metrics.renders++;
   }, 0);
 }
 
-function commit(next: CacheTab) {
+function commit(next: Workspace) {
   if (!alive) return;
-  const normalized = normalize(next);
-  if (JSON.stringify(normalized) === JSON.stringify(state)) return;
-  state = normalized;
+  if (next === state) return;
+  state = next;
   scheduleSave();
   renderAppForConfig();
 }
@@ -200,6 +186,7 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   alive = true;
   navigationVersion++;
   routeUid = undefined;
+  initialRoute = true;
   resetNavigationQueue();
   preferences = {};
   for (const key of Object.values(Keys)) preferences[key] = API.settings.get(key);
@@ -207,10 +194,12 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   const uid = user?.uid?.() || "";
   const admin = user?.isAdmin?.() ?? false;
   identity = { uid, admin, key: `${admin ? Keys.Tabs : Keys.ClientConfig}-${uid}` };
-  state = readSavedState();
-  lastSaved = JSON.stringify(state);
+  const saved = readSavedState();
+  state = normalizeWorkspace(saved);
+  lastSaved = JSON.stringify(saved);
   pendingSave = undefined;
   flushOnStop = undefined;
+  if (saved && saved.version !== 2) scheduleSave();
   window.addEventListener("pagehide", flushOnPageHide);
   window.addEventListener("beforeunload", flushOnPageHide);
   for (const key of Object.keys(metrics) as (keyof typeof metrics)[]) metrics[key] = 0;
@@ -222,10 +211,14 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   add("Roam Tabs: Change to Stack Mode", () => setPreference(Keys.TabMode, "stack"));
   add("Roam Tabs: Toggle Auto Mode", () => setPreference(Keys.Auto, !isAutoOpenNewTab()));
   add("Roam Tabs: Switch Tab...", () => globalSwitchCommandOperator.open());
-  add("Roam Tabs: Close Current Tab", () => { if (state.activeTab) removeTab(state.activeTab.uid); });
-  add("Roam Tabs: Close Other Tabs", () => { if (state.activeTab) removeOtherTabs(state.activeTab.uid); });
-  add("Roam Tabs: Close to the right", () => { if (state.activeTab) removeTabsToTheRightOf(state.activeTab.uid); });
-  add("Roam Tabs: Pin", () => { if (state.activeTab) toggleTabPin(state.activeTab.uid); });
+  add("Roam Tabs: Split Right", () => splitRight(commandPane().id));
+  add("Roam Tabs: Close Current Pane", () => closePane(commandPane().id));
+  add("Roam Tabs: Focus Next Pane", () => cyclePane(1));
+  add("Roam Tabs: Focus Previous Pane", () => cyclePane(-1));
+  add("Roam Tabs: Close Current Tab", () => { const p = commandPane(); if (p.activeUid) removeTab(p.activeUid, p.id); });
+  add("Roam Tabs: Close Other Tabs", () => { const p = commandPane(); if (p.activeUid) removeOtherTabs(p.activeUid, p.id); });
+  add("Roam Tabs: Close to the right", () => { const p = commandPane(); if (p.activeUid) removeTabsToTheRightOf(p.activeUid, p.id); });
+  add("Roam Tabs: Pin", () => { const p = commandPane(); if (p.activeUid) toggleTabPin(p.activeUid, p.id); });
 
   API.settings.panel.create({
     tabTitle: "Tabs",
@@ -244,10 +237,10 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
       ...(admin ? [
         { id: "Client", name: "Initial Tabs for Visitors", description: "Set initial tabs for collaborators and visitors",
           action: { type: "reactComponent" as const, component: () => <ClientConfig
-            selected={normalize(API.settings.get(Keys.ClientConfig)).tabs.map(tab => ({value: tab.uid, label: tab.title}))}
+            selected={normalizeWorkspace(API.settings.get(Keys.ClientConfig)).tabs.map(tab => ({value: tab.uid, label: tab.title}))}
             onSave={pages => {
               const tabs = pages.map(page => ({uid: page.value, blockUid: page.value, title: page.label, pin: false}));
-              writeSetting(Keys.ClientConfig, {tabs});
+              writeSetting(Keys.ClientConfig, normalizeWorkspace({tabs}));
             }} /> } },
         { id: Keys.ClientCanSaveConfig, name: "Collaborator Tabs", description: "Allow collaborators to keep their tabs in this browser.",
           action: { type: "switch" as const, onChange: (event: {target: {checked: boolean}}) => setPreference(Keys.ClientCanSaveConfig, event.target.checked) } },
@@ -262,7 +255,7 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
       getState: () => JSON.parse(JSON.stringify(state)),
       getPreferences: () => ({...preferences}),
       navigation: () => ({route: routeUid, intent: intent && {...intent}, queued: !!queued, running: !!openLoop}),
-      setState: (next: CacheTab) => { navigationVersion++; commit(next); },
+      setState: (next: CacheTab) => { navigationVersion++; commit(normalizeWorkspace(next)); },
       setPreference, flush: flushTabs,
     };
   }
@@ -279,6 +272,7 @@ export function stopConfig() {
   alive = false;
   navigationVersion++;
   resetNavigationQueue();
+  pendingPaneFocus = undefined;
   clearTimeout(renderTimer);
   renderTimer = undefined;
   clearTimeout(saveTimer);
@@ -296,7 +290,7 @@ export async function disposeConfig() {
   await Promise.all([flushOnStop, flushTabs(), ...settingWrites.values()]);
 }
 
-export function loadTabsFromSettings(): CacheTab { return state; }
+export function loadTabsFromSettings(): Workspace { return state; }
 export function isAutoOpenNewTab(): boolean { return preferences[Keys.Auto] === true; }
 export function isClientCanSaveConfig(): boolean { return !!preferences[Keys.ClientCanSaveConfig]; }
 export function getTabMode(): "horizontal" | "stack" { return preferences[Keys.TabMode] === "stack" ? "stack" : "horizontal"; }
@@ -308,11 +302,14 @@ export function getStackPageWidth(): number {
 }
 
 export function saveAndRefreshTabs(tabs: Tab[], activeTab?: Tab) {
-  commit({tabs, activeTab, collapsedUids: state.collapsedUids});
+  const native = paneById(state);
+  commit(replacePane(state, remember({...native, tabs: normalizeWorkspace({tabs}).tabs, activeUid: activeTab?.uid})));
 }
 export function saveTabsToSettings(tabs: Tab[], activeTab?: Tab) { saveAndRefreshTabs(tabs, activeTab); }
 export function getCollapsedUids(): string[] { return state.collapsedUids || []; }
-export function setCollapsedUids(collapsedUids: string[]) { commit({...state, collapsedUids}); }
+export function setCollapsedUids(collapsedUids: string[]) {
+  commit(mirror(state.panes, state.nativePaneId, state.focusedPaneId, collapsedUids));
+}
 
 const keyOf = (uid?: string) => uid ?? "";
 
@@ -355,79 +352,199 @@ function runOpenQueue() {
   })().finally(() => { openLoop = undefined; });
 }
 
-export function focusTab(uid: string, options: {navigate?: boolean} = {}) {
-  if (!alive) return;
-  const tab = state.tabs.find(tab => tab.uid === uid);
-  if (!tab) return;
-  const target = tab.blockUid || uid;
-  if (state.activeTab?.uid !== uid || (options.navigate !== false && (routeUid !== target || !!intent))) {
-    navigationVersion++;
+function commandPane() {
+  return paneById(state, splitVisible() ? state.focusedPaneId : state.nativePaneId);
+}
+
+export function markPane(id: string) {
+  if (state.focusedPaneId !== id && paneById(state, id)) commit({...state, focusedPaneId: id});
+}
+export function paneIsFocused(id: string) { return alive && state.focusedPaneId === id; }
+
+function cyclePane(direction: number) {
+  if (!splitVisible()) return;
+  const i = state.panes.findIndex(p => p.id === state.focusedPaneId);
+  const pane = state.panes[(i + state.panes.length + direction) % state.panes.length];
+  markPane(pane.id);
+  focusPaneElement(pane.id);
+}
+
+export function splitRight(id = state.nativePaneId, uid?: string) {
+  const source = paneById(state, id);
+  if (!source || isStackMode()) return;
+  let tab = uid ? source.tabs.find(t => t.uid === uid) : selected(source);
+  if (!tab && !uid) {
+    // Daily Notes is a log in the native window. Only embed today's page if it exists.
+    const daily = window.roamAlphaAPI.util.dateToPageUid(new Date());
+    const title = window.roamAlphaAPI.data.pull("[:node/title]", [":block/uid", daily])?.[":node/title"];
+    if (typeof title === "string") tab = {uid: daily, blockUid: daily, title, pin: false};
   }
-  commit({...state, activeTab: tab});
-  if (options.navigate !== false) openTarget(target);
+  if (tab) {
+    const next = splitPane(state, source, tab);
+    pendingPaneFocus = next.focusedPaneId;
+    commit(next);
+  }
+}
+
+export function closePane(id: string) {
+  if (!alive || isStackMode() || state.panes.length < 2 || !paneById(state, id)) return;
+  const next = withoutPane(state, id);
+  const promotion = id === state.nativePaneId;
+  const target = next.activeTab;
+  const transfer = promotion ? releaseForPromotion(next.nativePaneId, target?.blockUid) : undefined;
+  pendingPaneFocus = next.focusedPaneId;
+  commit(next);
+  forgetPositions(next.panes.map(p => p.id));
+  if (promotion) {
+    const version = ++navigationVersion;
+    // Do not navigate while the same Roam editor is still mounted in its old window.
+    void Promise.resolve(transfer.released).then(() => {
+      if (!alive || isStackMode() || navigationVersion !== version || state.nativePaneId !== next.nativePaneId) return;
+      openTarget(target?.blockUid);
+      restoreNative(transfer.position, target, () => paneIsFocused(next.nativePaneId));
+    }).catch(report);
+  }
+}
+
+export function setPaneWidths(ids: string[], widths: number[]) {
+  if (state.panes.length !== ids.length || state.panes.some((p, i) => p.id !== ids[i])) return;
+  commit(mirror(state.panes.map((p, i) => ({...p, fr: widths[i]})),
+    state.nativePaneId, state.focusedPaneId, state.collapsedUids));
+}
+
+export function navigateEmbedded(id: string, uid: string, newTab: boolean) {
+  const pane = paneById(state, id);
+  if (!alive || !pane || id === state.nativePaneId) return;
+  try {
+    const entity = window.roamAlphaAPI.data.pull(ROUTE_FIELDS, [":block/uid", uid]);
+    const next = routedPane(pane, uid, entity, newTab, false);
+    if (next !== pane) commit(replacePane(state, next, id));
+  } catch (error) { report(error); }
+}
+
+export function paneHistory(id: string, delta: number) {
+  const p = paneById(state, id);
+  if (p && id !== state.nativePaneId) commit(replacePane(state, stepHistory(p, delta), id));
+}
+
+function selectPane(pane: Pane, navigate = true) {
+  const native = pane.id === state.nativePaneId;
+  if (native && (navigate || state.activeTab?.uid !== pane.activeUid)) navigationVersion++;
+  commit(replacePane(state, remember(pane), pane.id));
+  if (native && navigate) openTarget(selected(pane)?.blockUid);
+}
+
+export function focusTab(uid: string, options: {navigate?: boolean; paneId?: string} = {}) {
+  const pane = paneById(state, options.paneId);
+  const tab = pane?.tabs.find(t => t.uid === uid);
+  if (!alive || !tab) return;
+  if (pane.activeUid === uid && (pane.id !== state.nativePaneId || options.navigate === false ||
+      (!intent && routeUid === tab.blockUid))) { markPane(pane.id); return; }
+  selectPane({...pane, activeUid: uid}, options.navigate !== false);
 }
 export function focusOnPageTab(uid: string) {
-  const tabs = state.tabs.map(tab => tab.uid === uid ? {...tab, blockUid: uid} : tab);
-  const activeTab = tabs.find(tab => tab.uid === uid);
-  if (!activeTab) return;
+  const pane = paneById(state);
+  if (!pane.tabs.some(t => t.uid === uid)) return;
   navigationVersion++;
-  commit({...state, tabs, activeTab});
+  selectPane({...pane, tabs: pane.tabs.map(t => t.uid === uid ? {...t, blockUid: uid} : t), activeUid: uid}, false);
 }
-export function removeTab(uid: string) {
-  const index = state.tabs.findIndex(tab => tab.uid === uid);
-  if (index < 0 || state.tabs[index].pin) return;
-  const wasActive = state.activeTab?.uid === uid;
-  if (wasActive) navigationVersion++;
-  const tabs = state.tabs.filter(tab => tab.uid !== uid);
-  const activeTab = wasActive ? tabs[Math.min(index, tabs.length - 1)] : state.activeTab;
-  commit({...state, tabs, activeTab});
-  if (wasActive) openTarget(activeTab?.blockUid || activeTab?.uid);
+export function removeTab(uid: string, id = state.nativePaneId) {
+  const pane = paneById(state, id);
+  const index = pane?.tabs.findIndex(t => t.uid === uid) ?? -1;
+  if (index < 0 || pane.tabs[index].pin) return;
+  if (!isStackMode() && pane.tabs.length === 1 && state.panes.length > 1) { closePane(id); return; }
+  const tabs = pane.tabs.filter(t => t.uid !== uid);
+  const activeUid = pane.activeUid === uid ? tabs[Math.min(index, tabs.length - 1)]?.uid : pane.activeUid;
+  selectPane({...pane, tabs, activeUid}, pane.activeUid === uid);
 }
-export function removeOtherTabs(uid: string) {
-  const activeTab = state.tabs.find(tab => tab.uid === uid);
-  if (!activeTab) return;
-  navigationVersion++;
-  commit({...state, tabs: state.tabs.filter(tab => tab.pin || tab.uid === uid), activeTab});
-  openTarget(activeTab.blockUid || activeTab.uid);
+export function removeOtherTabs(uid: string, id = state.nativePaneId) {
+  const pane = paneById(state, id);
+  if (pane?.tabs.some(t => t.uid === uid)) selectPane({...pane, tabs: pane.tabs.filter(t => t.pin || t.uid === uid), activeUid: uid});
 }
-/** Close unpinned tabs after `uid`, resolved against the current order when invoked. */
-export function removeTabsToTheRightOf(uid: string) {
-  const index = state.tabs.findIndex(tab => tab.uid === uid);
-  if (index < 0 || index + 1 >= state.tabs.length) return;
-  navigationVersion++;
-  const tabs = state.tabs.filter((tab, i) => i <= index || tab.pin);
-  const activeTab = tabs.find(tab => tab.uid === state.activeTab?.uid) || tabs[index];
-  commit({...state, tabs, activeTab});
-  openTarget(activeTab?.blockUid || activeTab?.uid);
+export function removeTabsToTheRightOf(uid: string, id = state.nativePaneId) {
+  const pane = paneById(state, id);
+  const index = pane?.tabs.findIndex(t => t.uid === uid) ?? -1;
+  if (index < 0 || index + 1 >= pane.tabs.length) return;
+  const tabs = pane.tabs.filter((t, i) => i <= index || t.pin);
+  selectPane({...pane, tabs, activeUid: tabs.some(t => t.uid === pane.activeUid) ? pane.activeUid : uid});
 }
-export function hasTabsToTheRightOf(uid: string): boolean {
-  const index = state.tabs.findIndex(tab => tab.uid === uid);
-  return index >= 0 && index + 1 < state.tabs.length;
+export function hasTabsToTheRightOf(uid: string, id = state.nativePaneId) {
+  const tabs = paneById(state, id)?.tabs || [];
+  const index = tabs.findIndex(t => t.uid === uid);
+  return index >= 0 && index + 1 < tabs.length;
 }
-export function toggleTabPin(uid: string) {
-  const tabs = state.tabs.map(tab => tab.uid === uid ? {...tab, pin: !tab.pin} : tab);
-  const ordered = [...tabs.filter(tab => tab.pin), ...tabs.filter(tab => !tab.pin)];
-  commit({...state, tabs: ordered, activeTab: ordered.find(tab => tab.uid === state.activeTab?.uid)});
+export function toggleTabPin(uid: string, id = state.nativePaneId) {
+  const pane = paneById(state, id);
+  if (!pane) return;
+  const tabs = pane.tabs.map(t => t.uid === uid ? {...t, pin: !t.pin} : t);
+  commit(replacePane(state, {...pane, tabs: [...tabs.filter(t => t.pin), ...tabs.filter(t => !t.pin)]}));
 }
-/**
- * Reorder by UID. `expectedOrder` is the order the drag started from; a drop is
- * ignored when the tabs changed underneath it.
- */
-export function moveTab(draggedUid: string, targetUid: string, placement: Placement, expectedOrder?: readonly string[]): boolean {
-  if (!alive || (expectedOrder && !sameOrder(state.tabs, expectedOrder))) return false;
-  const tabs = resolveTabMove(state.tabs, draggedUid, targetUid, placement);
+export function moveTab(draggedUid: string, targetUid: string, placement: Placement, expectedOrder?: readonly string[], id = state.nativePaneId): boolean {
+  const pane = paneById(state, id);
+  if (!alive || !pane || (expectedOrder && !sameOrder(pane.tabs, expectedOrder))) return false;
+  const tabs = resolveTabMove(pane.tabs, draggedUid, targetUid, placement);
   if (!tabs) return false;
-  commit({...state, tabs});
+  commit(replacePane(state, {...pane, tabs}));
+  return true;
+}
+export function transferTab(fromPaneId: string, draggedUid: string, toPaneId: string, targetUid?: string, placement: Placement = "after"): boolean {
+  if (fromPaneId === toPaneId) return targetUid ? moveTab(draggedUid, targetUid, placement, undefined, toPaneId) : false;
+  const source = paneById(state, fromPaneId);
+  const dest = paneById(state, toPaneId);
+  const sourceIndex = source?.tabs.findIndex(t => t.uid === draggedUid) ?? -1;
+  if (!alive || isStackMode() || !source || !dest || sourceIndex < 0) return false;
+  const moved = source.tabs[sourceIndex];
+  const existing = dest.tabs.find(t => t.uid === draggedUid);
+  const merged: Tab = existing ? {...existing, ...moved, pin: existing.pin || moved.pin} : {...moved};
+  const nextDest = remember({...dest, tabs: resolveTabInsert(dest.tabs, merged, targetUid, placement), activeUid: merged.uid});
+  const remaining = source.tabs.filter(t => t.uid !== draggedUid);
+  const destIsNative = toPaneId === state.nativePaneId;
+  if (remaining.length === 0) {
+    const promotion = fromPaneId === state.nativePaneId;
+    const transfer = promotion ? releaseForPromotion(toPaneId, merged.blockUid) : undefined;
+    const panes = state.panes.filter(p => p.id !== fromPaneId).map(p => p.id === toPaneId ? nextDest : p);
+    const next = mirror(panes, promotion ? toPaneId : state.nativePaneId, toPaneId, state.collapsedUids);
+    if (destIsNative) navigationVersion++;
+    pendingPaneFocus = toPaneId;
+    commit(next);
+    forgetPositions(next.panes.map(p => p.id));
+    if (promotion) {
+      const version = ++navigationVersion;
+      void Promise.resolve(transfer.released).then(() => {
+        if (!alive || isStackMode() || navigationVersion !== version || state.nativePaneId !== toPaneId) return;
+        openTarget(merged.blockUid);
+        restoreNative(transfer.position, merged, () => paneIsFocused(toPaneId));
+      }).catch(report);
+    } else if (destIsNative) {
+      openTarget(merged.blockUid);
+    }
+    return true;
+  }
+  const sourceActiveChanged = source.activeUid === draggedUid;
+  const nextSourceActiveUid = sourceActiveChanged ? remaining[Math.min(sourceIndex, remaining.length - 1)]?.uid : source.activeUid;
+  const nextSource = sourceActiveChanged
+    ? remember({...source, tabs: remaining, activeUid: nextSourceActiveUid})
+    : {...source, tabs: remaining};
+  const sourceIsNative = fromPaneId === state.nativePaneId;
+  const panes = state.panes.map(p => p.id === fromPaneId ? nextSource : p.id === toPaneId ? nextDest : p);
+  const next = mirror(panes, state.nativePaneId, toPaneId, state.collapsedUids);
+  if (destIsNative || (sourceIsNative && sourceActiveChanged)) navigationVersion++;
+  commit(next);
+  if (destIsNative) openTarget(merged.blockUid);
+  else if (sourceIsNative && sourceActiveChanged) openTarget(selected(nextSource)?.blockUid);
   return true;
 }
 
 export async function handleNavigation(uid: string | undefined, newTab = false) {
   if (!alive) return;
+  const restoredRoute = initialRoute && uid === state.activeTab?.blockUid;
+  initialRoute = false;
   routeUid = uid;
   const key = keyOf(uid);
   if (intent) {
     if (intent.key === key) {
       resetNavigationQueue();
+      if ((state.activeTab?.blockUid || undefined) === uid) return;
     } else if (issued.has(key) && (openLoop || queued || !intent.retried)) {
       // An older extension open committed after a newer request. Keep the newer
       // selection; if nothing is still running toward it, request it once more.
@@ -443,66 +560,26 @@ export async function handleNavigation(uid: string | undefined, newTab = false) 
       resetNavigationQueue();
     }
   }
+  if (!restoredRoute) markPane(state.nativePaneId);
   globalSwitchCommandOperator.close();
   await adoptRoute(uid, {newTab, selectOnly: false});
-}
-
-/** Label for a block tab: the block's text with Roam markup reduced, else its page title. */
-function blockTabTitle(text: unknown, pageTitle: string): string {
-  const plain = typeof text === "string"
-    ? text.replace(/\{\{\[\[(\w+)\]\]\}\}/g, "$1").replace(/\[\[|\]\]|\(\(|\)\)|\*\*|__|\^\^|~~/g, "").replace(/\s+/g, " ").trim()
-    : "";
-  if (!plain) return pageTitle;
-  return plain.length > 60 ? `${plain.slice(0, 59)}…` : plain;
 }
 
 async function adoptRoute(uid: string | undefined, options: {newTab: boolean; selectOnly: boolean}) {
   if (!alive) return;
   const version = ++navigationVersion;
-  if (!uid) { commit({...state, activeTab: undefined}); return; }
+  const id = state.nativePaneId;
+  if (!uid) {
+    const native = paneById(state);
+    if (native.activeUid) commit(replacePane(state, {...native, activeUid: undefined}));
+    return;
+  }
   try {
     metrics.lookups++;
-    const entity = await (window.roamAlphaAPI.data.async as any).pull(
-      "[:block/uid :node/title :block/string {:block/page [:block/uid :node/title]}]", [":block/uid", uid]
-    );
-    if (!alive || version !== navigationVersion) return;
-    const isPage = entity?.[":node/title"] !== undefined;
-    const page = isPage ? entity : entity?.[":block/page"];
-    const pageUid = page?.[":block/uid"];
-    const title = page?.[":node/title"];
-    if (!pageUid || typeof title !== "string") return;
-    const pageOf = (tab: Tab) => tab.pageUid || tab.uid;
-    const active = state.tabs.find(tab => tab.uid === state.activeTab?.uid);
-    // A tab whose identity is this exact route (a block tab, or the page tab).
-    const exact = state.tabs.find(tab => tab.uid === uid);
-    if (options.selectOnly) {
-      commit({...state, activeTab: exact || state.tabs.find(tab => tab.uid === pageUid)});
-      return;
-    }
-    if (exact) {
-      const next: Tab = {...exact, blockUid: uid, ...(isPage ? {title} : {})};
-      commit({...state, tabs: state.tabs.map(tab => tab === exact ? next : tab), activeTab: next});
-      return;
-    }
-    if (options.newTab && !isPage) {
-      // Ctrl/Cmd+click on a block (bullet, block ref, zoom path): the block gets its
-      // own tab even when its page already has one, keyed by the block UID.
-      const next: Tab = {uid, pageUid, title: blockTabTitle(entity?.[":block/string"], title), blockUid: uid, pin: false};
-      commit({...state, tabs: [...state.tabs, next], activeTab: next});
-      return;
-    }
-    // Plain navigation within the active tab's page stays in that tab (so zooming
-    // inside a block tab does not jump to the page's tab); otherwise reuse the page's tab.
-    const existing = (!options.newTab && active && pageOf(active) === pageUid ? active : undefined)
-      || state.tabs.find(tab => tab.uid === pageUid);
-    const next: Tab = existing
-      ? {...existing, blockUid: uid, ...(existing.pageUid ? {} : {title})}
-      : {uid: pageUid, title, blockUid: uid, pin: false};
-    let tabs: Tab[];
-    if (existing) tabs = state.tabs.map(tab => tab === existing ? next : tab);
-    else if (options.newTab || isAutoOpenNewTab() || state.activeTab?.pin || !state.activeTab) tabs = [...state.tabs, next];
-    else tabs = state.tabs.map(tab => tab.uid === state.activeTab?.uid ? next : tab);
-    commit({...state, tabs, activeTab: next});
+    const entity = await (window.roamAlphaAPI.data.async as any).pull(ROUTE_FIELDS, [":block/uid", uid]);
+    if (!alive || version !== navigationVersion || state.nativePaneId !== id) return;
+    const pane = paneById(state);
+    commit(replacePane(state, routedPane(pane, uid, entity, options.newTab, isAutoOpenNewTab(), options.selectOnly)));
   } catch (error) {
     if (alive && version === navigationVersion) report(error);
   }

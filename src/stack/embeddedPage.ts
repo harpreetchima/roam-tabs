@@ -24,6 +24,8 @@ export function createEmbeddedPage(
   element: HTMLDivElement,
   isProtected: () => boolean,
   onMounted: () => void,
+  owner = controllers,
+  isGestureActive = () => false,
 ): EmbeddedPage {
   let desired: EmbeddedView | null = null;
   let mounted: EmbeddedView | null = null;
@@ -64,7 +66,7 @@ export function createEmbeddedPage(
         if (key(mounted) === key(target)) { stopDeferring(); continue; }
         // The user may have started selecting or editing after React scheduled
         // suspension. Check the live DOM immediately before any destructive work.
-        if (!target && !disposed && isProtected()) {
+        if (!disposed && ((!target && isProtected()) || (mounted && isGestureActive()))) {
           deferred = true;
           if (deferTimer === undefined) deferTimer = setInterval(() => controller.retry(), 500);
           continue;
@@ -159,7 +161,7 @@ export function createEmbeddedPage(
       void reconcile();
     },
     retry() {
-      if (disposed || !deferred || isProtected()) return;
+      if (disposed || !deferred || (desired ? isGestureActive() : isProtected())) return;
       stopDeferring();
       dirty = true;
       void reconcile();
@@ -176,10 +178,10 @@ export function createEmbeddedPage(
       await reconcile();
       // A change during an in-flight mount must finish its follow-up unmount.
       while (running || dirty) await (running || reconcile());
-      controllers.delete(controller);
+      owner.delete(controller);
     },
   };
-  controllers.add(controller);
+  owner.add(controller);
   return controller;
 }
 

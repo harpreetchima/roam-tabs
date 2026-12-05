@@ -12,16 +12,19 @@ import {
   toggleTabPin,
   focusTab,
   moveTab,
+  transferTab,
+  splitRight,
 } from "./config";
 import type { Tab } from "./type";
 import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
-import { insertionCaret, resolveTabMove, type Placement } from "./tabOrder";
+import { insertionCaret, resolveTabInsert, resolveTabMove, type Placement } from "./tabOrder";
 
 let root: ReactDOM.Root | null = null;
 let el: HTMLElement | null = null;
 let themeObserver: MutationObserver | null = null;
 let themeQuery: MediaQueryList | null = null;
 let themeFrame = 0;
+let activeTabDrag: { paneId: string; tab: Tab } | undefined;
 
 // The strip borrows Roam's own surfaces so it reads as part of the topbar and the
 // active tab merges into the page. Themes (RoamStudio included) resolve these through
@@ -39,10 +42,22 @@ function syncThemeTokens() {
   const strip = topbar ? getComputedStyle(topbar).backgroundColor : "";
   let page = canvas ? getComputedStyle(canvas).backgroundColor : "";
   if (!isPainted(page)) page = getComputedStyle(document.body).backgroundColor;
-  if (isPainted(strip)) el.style.setProperty("--roam-tabs-strip-bg", strip);
-  else el.style.removeProperty("--roam-tabs-strip-bg");
-  if (isPainted(page)) el.style.setProperty("--roam-tabs-canvas-bg", page);
-  else el.style.removeProperty("--roam-tabs-canvas-bg");
+  const split = document.querySelector<HTMLElement>(".rt-split-root");
+  const canvasStyle = canvas && getComputedStyle(canvas);
+  const article = canvas?.querySelector(".roam-article");
+  for (const host of [el, split]) {
+    if (!host) continue;
+    for (const [name, color] of [["strip", strip], ["canvas", page]]) {
+      const token = `--roam-tabs-${name}-bg`;
+      if (isPainted(color)) host.style.setProperty(token, color);
+      else host.style.removeProperty(token);
+    }
+  }
+  if (split && canvasStyle) {
+    split.style.setProperty("--rt-font-size", canvasStyle.fontSize);
+    split.style.setProperty("--rt-text", canvasStyle.color);
+    split.style.setProperty("--rt-font", article ? getComputedStyle(article).fontFamily : canvasStyle.fontFamily);
+  }
 }
 
 function scheduleThemeSync() {
@@ -118,6 +133,7 @@ function unwatchTopbar() {
 }
 
 export function disposeHorizontalApp() {
+  activeTabDrag = undefined;
   closeOwnedContextMenu();
   unwatchTheme();
   unwatchTopbar();
@@ -130,7 +146,7 @@ export function disposeHorizontalApp() {
   }
 }
 
-export function renderHorizontalApp(tabs: Tab[], currentTab?: Tab) {
+export function renderHorizontalApp(tabs: Tab[], currentTab: Tab | undefined, paneId: string) {
   if (isStackMode()) {
     disposeHorizontalApp();
     return;
@@ -148,7 +164,7 @@ export function renderHorizontalApp(tabs: Tab[], currentTab?: Tab) {
     return;
   }
   scheduleThemeSync();
-  root!.render(<App tabs={tabs} currentTab={currentTab} />);
+  root!.render(<TabStrip tabs={tabs} currentTab={currentTab} paneId={paneId} />);
 }
 
 function openInSidebar(uid: string) {
@@ -157,31 +173,32 @@ function openInSidebar(uid: string) {
   })).catch((error) => console.error("Roam Tabs could not open the sidebar:", error));
 }
 
-type DropIndicator = { target: string; placement: Placement; caret: { uid: string; edge: Placement } };
+type DropIndicator = { target?: string; placement: Placement; caret?: { uid: string; edge: Placement } };
 
-function TabContextMenu({ tab, count }: { tab: Tab; count: number }) {
+function TabContextMenu({ tab, count, paneId }: { tab: Tab; count: number; paneId: string }) {
   return (
     <Menu>
-      <MenuItem text="Close" onClick={() => removeTab(tab.uid)} disabled={tab.pin} />
-      <MenuItem text="Close Others" onClick={() => removeOtherTabs(tab.uid)} disabled={count === 1} />
+      <MenuItem text="Split Right" onClick={() => splitRight(paneId, tab.uid)} />
+      <MenuDivider />
+      <MenuItem text="Close" onClick={() => removeTab(tab.uid, paneId)} disabled={tab.pin} />
+      <MenuItem text="Close Others" onClick={() => removeOtherTabs(tab.uid, paneId)} disabled={count === 1} />
       {/* Resolved from the UID when chosen, never from a captured position. */}
-      <MenuItem text="Close to the Right" onClick={() => removeTabsToTheRightOf(tab.uid)} disabled={!hasTabsToTheRightOf(tab.uid)} />
+      <MenuItem text="Close to the Right" onClick={() => removeTabsToTheRightOf(tab.uid, paneId)} disabled={!hasTabsToTheRightOf(tab.uid, paneId)} />
       <MenuDivider />
       <MenuItem text="Copy Page Reference" onClick={() => copyToClipboard(`[[${tab.title}]]`)} />
       <MenuItem text="Open in Sidebar" onClick={() => openInSidebar(tab.uid)} />
       <MenuDivider />
-      <MenuItem text={tab.pin ? "Unpin" : "Pin"} onClick={() => toggleTabPin(tab.uid)} />
+      <MenuItem text={tab.pin ? "Unpin" : "Pin"} onClick={() => toggleTabPin(tab.uid, paneId)} />
     </Menu>
   );
 }
 
-function openTabMenu(tab: Tab, count: number, left: number, top: number) {
-  showTabContextMenu("horizontal", tab.uid, <TabContextMenu tab={tab} count={count} />, { left, top });
+function openTabMenu(paneId: string, tab: Tab, count: number, left: number, top: number) {
+  showTabContextMenu("horizontal", JSON.stringify([paneId, tab.uid]), <TabContextMenu paneId={paneId} tab={tab} count={count} />, { left, top });
 }
 
-function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
+export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab?: Tab; paneId: string }) {
   const container = useRef<HTMLDivElement>(null);
-  const draggedUid = useRef<string | undefined>();
   const [drop, setDrop] = useState<DropIndicator | undefined>();
   const activeUid = currentTab?.uid;
   // Roving tab stop: independent of selection, so the strip stays reachable with
@@ -195,7 +212,7 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
   useEffect(() => { if (activeUid) setFocusUid(activeUid); }, [activeUid]);
 
   const finishDrag = () => {
-    draggedUid.current = undefined;
+    activeTabDrag = undefined;
     setDrop(undefined);
   };
 
@@ -260,31 +277,69 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
     };
   }, []);
 
-  const indicate = (targetUid: string, placement: Placement) => {
-    const dragged = draggedUid.current;
+  const indicate = (targetUid?: string, placement: Placement = "after") => {
+    const dragged = activeTabDrag;
     if (!dragged) return;
-    // Preview the order a drop would commit, so caret and result always agree.
-    const caret = insertionCaret(resolveTabMove(tabs, dragged, targetUid, placement), dragged);
-    if (!caret) {
-      if (drop) setDrop(undefined);
+    if (dragged.paneId === paneId) {
+      if (!targetUid) {
+        if (drop) setDrop(undefined);
+        return;
+      }
+      // Preview the order a drop would commit, so caret and result always agree.
+      const caret = insertionCaret(resolveTabMove(tabs, dragged.tab.uid, targetUid, placement), dragged.tab.uid);
+      if (!caret) {
+        if (drop) setDrop(undefined);
+        return;
+      }
+      if (drop?.target !== targetUid || drop.placement !== placement || drop.caret?.uid !== caret.uid || drop.caret?.edge !== caret.edge) {
+        setDrop({ target: targetUid, placement, caret });
+      }
       return;
     }
-    if (drop?.target !== targetUid || drop.placement !== placement || drop.caret.uid !== caret.uid || drop.caret.edge !== caret.edge) {
+    // Cross-pane drop: preview exact insertion slot in this pane (or highlight strip when empty).
+    const order = resolveTabInsert(tabs, dragged.tab, targetUid, placement);
+    const caret = insertionCaret(order, dragged.tab.uid) || undefined;
+    if (drop?.target !== targetUid || drop.placement !== placement || drop.caret?.uid !== caret?.uid || drop.caret?.edge !== caret?.edge) {
       setDrop({ target: targetUid, placement, caret });
     }
   };
 
+  const commitDrop = (targetUid?: string, placement: Placement = "after") => {
+    const dragged = activeTabDrag;
+    if (!dragged) return;
+    if (dragged.paneId === paneId) {
+      if (targetUid) moveTab(dragged.tab.uid, targetUid, placement, undefined, paneId);
+    } else {
+      transferTab(dragged.paneId, dragged.tab.uid, paneId, targetUid, placement);
+    }
+    finishDrag();
+  };
+
   const className = ["roam-tabs-container",
     overflow.start && "roam-tabs-overflow-start",
-    overflow.end && "roam-tabs-overflow-end"].filter(Boolean).join(" ");
+    overflow.end && "roam-tabs-overflow-end",
+    drop && activeTabDrag && activeTabDrag.paneId !== paneId && "roam-tabs-drop-pane"].filter(Boolean).join(" ");
 
   return (
     <div
       ref={container}
       className={className}
       role="tablist"
+      data-pane-id={paneId}
       aria-label="Open pages"
       onScroll={updateOverflow}
+      onDragOver={(event) => {
+        if (!activeTabDrag || activeTabDrag.paneId === paneId) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        indicate(undefined, "after");
+      }}
+      onDrop={(event) => {
+        if (!activeTabDrag || activeTabDrag.paneId === paneId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        commitDrop(undefined, "after");
+      }}
       onDragLeave={(event) => {
         // Clear the caret once the pointer leaves the strip (not when moving between tabs).
         const next = event.relatedTarget as Node | null;
@@ -296,7 +351,7 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
         const tabClassName = ["roam-tab",
           active && "roam-tab-active",
           tab.pin && "roam-tab-pinned",
-          drop?.caret.uid === tab.uid && `roam-tab-drop-${drop.caret.edge}`].filter(Boolean).join(" ");
+          drop?.caret?.uid === tab.uid && `roam-tab-drop-${drop.caret.edge}`].filter(Boolean).join(" ");
         return (
           <div
             key={tab.uid}
@@ -312,7 +367,7 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
             onClick={(event) => {
               closeOwnedContextMenu();
               if (event.shiftKey) openInSidebar(tab.uid);
-              else focusTab(tab.uid);
+              else focusTab(tab.uid, {paneId});
             }}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return;
@@ -322,7 +377,7 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               };
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                focusTab(tab.uid);
+                focusTab(tab.uid, {paneId});
               } else if (event.key === "ArrowLeft") move(index - 1);
               else if (event.key === "ArrowRight") move(index + 1);
               else if (event.key === "Home") move(0);
@@ -330,43 +385,42 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               else if ((event.key === "Delete" || event.key === "Backspace") && !tab.pin) {
                 event.preventDefault();
                 pendingFocus.current = (tabs[index + 1] || tabs[index - 1])?.uid;
-                removeTab(tab.uid);
+                removeTab(tab.uid, paneId);
               } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
                 // Keyboard path to every tab action (pin/unpin, close others, ...).
                 event.preventDefault();
                 const rect = event.currentTarget.getBoundingClientRect();
-                openTabMenu(tab, tabs.length, rect.left, rect.bottom);
+                openTabMenu(paneId, tab, tabs.length, rect.left, rect.bottom);
               }
             }}
             onDragStart={(event) => {
-              draggedUid.current = tab.uid;
+              activeTabDrag = { paneId, tab };
               event.dataTransfer.effectAllowed = "move";
               event.dataTransfer.setData("text/plain", tab.uid);
               event.stopPropagation();
             }}
             onDragOver={(event) => {
-              if (!draggedUid.current) return;
+              if (!activeTabDrag) return;
               event.preventDefault();
+              event.stopPropagation();
               event.dataTransfer.dropEffect = "move";
               const rect = event.currentTarget.getBoundingClientRect();
               indicate(tab.uid, event.clientX < rect.left + rect.width / 2 ? "before" : "after");
             }}
             onDrop={(event) => {
-              const dragged = draggedUid.current;
-              if (!dragged) return;
+              if (!activeTabDrag) return;
               event.preventDefault();
               event.stopPropagation();
               const rect = event.currentTarget.getBoundingClientRect();
               const placement = drop?.target === tab.uid ? drop.placement
                 : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
-              moveTab(dragged, tab.uid, placement);
-              finishDrag();
+              commitDrop(tab.uid, placement);
             }}
             onDragEnd={finishDrag}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              openTabMenu(tab, tabs.length, event.clientX, event.clientY);
+              openTabMenu(paneId, tab, tabs.length, event.clientX, event.clientY);
             }}
           >
             <span className="roam-tab-title">{tab.title}</span>
@@ -380,8 +434,8 @@ function App({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
               onMouseDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
-                if (tab.pin) toggleTabPin(tab.uid);
-                else removeTab(tab.uid);
+                if (tab.pin) toggleTabPin(tab.uid, paneId);
+                else removeTab(tab.uid, paneId);
               }}
             >
               <Icon icon={tab.pin ? "pin" : "small-cross"} size={tab.pin ? 12 : 14} />
