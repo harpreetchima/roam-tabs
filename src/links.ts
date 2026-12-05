@@ -126,7 +126,10 @@ export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions
     if (!how || !(e.target instanceof Element)) return;
     const item = e.target.closest(LINK_SELECTOR);
     if (!item || !options.accepts(item, how)) return;
-    if (e.type === "mousedown" && e.button === 0 && item.matches(".rm-bullet, .rm-zoom-item")) return;
+    // Bullets, breadcrumbs and left-sidebar shortcuts can start drags on primary
+    // mousedown, so open them on click instead.
+    if (e.type === "mousedown" && e.button === 0 &&
+      (item.matches(".rm-bullet, .rm-zoom-item") || !!item.closest(".roam-sidebar-container"))) return;
     const uid = linkUid(item, how !== "current", options.zoomedUid);
     if (!uid) return;
     // Middle-click stops autoscroll on mousedown, then opens on auxclick only if released on the link.

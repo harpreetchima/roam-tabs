@@ -11,6 +11,7 @@ const SURFACE = [
 // Inputs and menus that belong to a pane, a sidebar or Roam Tabs itself are never global search.
 const OWNED = ".roam-body-main, .rt-pane, .rt-pane-header, .roam-tabs, .roam-tabs-switch-omnibar, #right-sidebar";
 const ITEM = '.bp3-menu-item, [role="option"], [class*="list-item"], li';
+const SIDEBAR_LINK = ".starred-pages .page, a[href], [data-link-uid], [data-link-title], [data-tag]";
 const ACTIVE = '.bp3-menu-item.bp3-active, [role="option"][aria-selected="true"], [class*="list-item"].bp3-active';
 const MODIFIERS = new Set(["Control", "Meta", "Shift", "Alt"]);
 
@@ -64,6 +65,16 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
         const item = event.target.closest(ITEM);
         if (item) onPick({modified: event.ctrlKey || event.metaKey, texts: texts(item)});
       }
+      return;
+    }
+    // Fallback for left-sidebar page links whose navigation isn't intercepted directly
+    // by the link router (e.g. custom React click handlers). Leave `texts` empty so
+    // dragging a shortcut to reorder it cannot fire the same-route timer.
+    if (event.button === 0 && !event.shiftKey && !event.altKey &&
+      event.target.closest(".roam-sidebar-container") &&
+      event.target.closest(SIDEBAR_LINK) &&
+      !event.target.closest("input, textarea")) {
+      onPick({modified: event.ctrlKey || event.metaKey, texts: []});
       return;
     }
     onOther();

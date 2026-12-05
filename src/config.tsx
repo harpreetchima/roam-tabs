@@ -492,12 +492,13 @@ export function navigateEmbedded(id: string, uid: string, how: LinkOpen) {
 }
 
 /**
- * A link opened outside embedded panes belongs to the native pane, except a
- * Search result while an embedded pane is focused, which targets that pane.
+ * A link opened outside embedded panes belongs to the native pane, except Search
+ * results and left-sidebar links, which target the currently focused pane.
  */
 export function openNativeLink(uid: string, how: LinkOpen, target?: Element) {
   const fromSearch = !!target && isSearchResultTarget(target);
-  const paneId = fromSearch ? commandPane().id : state.nativePaneId;
+  const fromSidebar = !!target && !!target.closest(".roam-sidebar-container");
+  const paneId = (fromSearch || fromSidebar) ? commandPane().id : state.nativePaneId;
   const handled = openLink(paneId, uid, how, false);
   // Dismiss the search box when we intercepted a Search result directly.
   if (handled && fromSearch && document.activeElement instanceof HTMLElement) {
@@ -534,7 +535,7 @@ function openLink(id: string, uid: string, how: LinkOpen, swallowOnMiss: boolean
     forceFocus = true;
   }
   const focus = how === "current" || forceFocus || isAutoFocusNewTab();
-  const next = routedPane(pane, uid, entity, {newTab: how === "tab", focus});
+  const next = routedPane(pane, uid, entity, {newTab: how === "tab", auto: isAutoOpenNewTab(), focus});
   if (native && focus) {
     navigationVersion++;
     commit(replacePane(state, next, id));
