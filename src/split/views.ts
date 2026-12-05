@@ -159,19 +159,25 @@ export function releaseForPromotion(id: string, uid?: string) {
   return {position: positions.get(id)?.get(uid), released: view?.dispose()};
 }
 
+function nativeScroller(main: HTMLElement | null) {
+  return main?.querySelector<HTMLElement>(".roam-body-main .rm-article-wrapper") || main?.querySelector<HTMLElement>(".roam-body-main");
+}
+
+export function nativeScrollTop() {
+  return nativeScroller(document.querySelector<HTMLElement>(".roam-main"))?.scrollTop;
+}
+
 export function restoreNative(position: Position | undefined, tab: Tab | undefined, canFocus: () => boolean) {
   stopNativeRestore();
   const main = document.querySelector<HTMLElement>(".roam-main");
   if (!position || !main || !tab) return;
   const uid = tab.blockUid || tab.uid;
-  stopNativeRestore = restore(position,
-    () => main.querySelector<HTMLElement>(".roam-body-main .rm-article-wrapper") || main.querySelector(".roam-body-main"),
-    main, canFocus, scope => {
-      const route = location.hash.split("/page/")[1]?.split("?")[0];
-      if (route !== encodeURIComponent(uid)) return false;
-      // The hash can settle before Roam replaces the old native article.
-      return !!scope.querySelector(`[id^="block-input-"][id*="-${CSS.escape(uid)}-"], [id^="block-input-"][id$="-${CSS.escape(uid)}"]`);
-    });
+  stopNativeRestore = restore(position, () => nativeScroller(main), main, canFocus, scope => {
+    const route = location.hash.split("/page/")[1]?.split("?")[0];
+    if (route !== encodeURIComponent(uid)) return false;
+    // The hash can settle before Roam replaces the old native article.
+    return !!scope.querySelector(`[id^="block-input-"][id*="-${CSS.escape(uid)}-"], [id^="block-input-"][id$="-${CSS.escape(uid)}"]`);
+  });
 }
 
 export function forgetPositions(ids: string[]) {

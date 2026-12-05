@@ -91,7 +91,7 @@ export type LinkRouterOptions = {
   accepts(item: Element, how: LinkOpen): boolean;
   zoomedUid: ZoomedUid;
   /** Opens the link; false leaves the press to Roam. */
-  open(uid: string, how: LinkOpen): boolean;
+  open(uid: string, how: LinkOpen, item: Element): boolean;
 };
 
 /**
@@ -116,7 +116,7 @@ export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions
     if (!item || !options.accepts(item, how)) return;
     if (e.type === "mousedown" && e.button === 0 && item.matches(".rm-bullet, .rm-zoom-item")) return;
     const uid = linkUid(item, how !== "current", options.zoomedUid);
-    if (!uid || !options.open(uid, how)) return;
+    if (!uid || !options.open(uid, how, item)) return;
     stop(e);
     if (e.type === "mousedown") consumed = e.button;
   };

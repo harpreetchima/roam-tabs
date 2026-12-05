@@ -52,7 +52,8 @@ export function disposeSwitchCommand() {
   }
 }
 
-export function renderSwitchCommand(tabs: Tab[], currentTab?: Tab) {
+// Lists and acts on one pane's tabs: the focused pane while split columns are visible.
+export function renderSwitchCommand(tabs: Tab[], currentTab: Tab | undefined, paneId: string) {
   if (el && !el.isConnected) disposeSwitchCommand();
   if (!el) {
     el = document.createElement("div");
@@ -60,7 +61,7 @@ export function renderSwitchCommand(tabs: Tab[], currentTab?: Tab) {
     document.body.appendChild(el);
     root = ReactDOM.createRoot(el);
   }
-  root.render(<SwitchCommand tabs={tabs} currentTab={currentTab} />);
+  root.render(<SwitchCommand tabs={tabs} currentTab={currentTab} paneId={paneId} />);
 }
 
 // A drag is keyed by UID and remembers the order it started from. It is only
@@ -69,11 +70,12 @@ export function renderSwitchCommand(tabs: Tab[], currentTab?: Tab) {
 type DragState = {
   uid: string;
   pointerId: number;
+  paneId: string;
   order: string[];
   drop: { uid: string; placement: Placement } | null;
 };
 
-function SwitchCommand({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) {
+function SwitchCommand({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab?: Tab; paneId: string }) {
   const [open, setOpen] = useState(globalSwitchCommandOperator.isOpen);
   const [query, setQuery] = useState("");
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -106,10 +108,11 @@ function SwitchCommand({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) 
     return () => clearTimeout(timer);
   }, [open]);
 
-  // Abort on filter or close. Never carry a drag into a different item list.
+  // Abort on filter, close or a pane change. Never carry a drag into a different item list.
   useEffect(() => {
     if (searching || !open) setDrag(null);
   }, [searching, open]);
+  useEffect(() => { setDrag(null); }, [paneId]);
 
   const dragging = !!drag;
   useEffect(() => {
@@ -134,7 +137,7 @@ function SwitchCommand({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) 
       if (!current || event.pointerId !== current.pointerId) return;
       endDrag();
       // moveTab re-checks the start order against the live tabs before committing.
-      if (current.drop) moveTab(current.uid, current.drop.uid, current.drop.placement, current.order);
+      if (current.drop) moveTab(current.uid, current.drop.uid, current.drop.placement, current.order, current.paneId);
     };
     const cancel = () => endDrag();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -162,7 +165,7 @@ function SwitchCommand({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) 
   }, [dragging]);
 
   const selectTab = (tab: Tab) => {
-    focusTab(tab.uid);
+    focusTab(tab.uid, { paneId });
     globalSwitchCommandOperator.close();
   };
 
@@ -224,7 +227,7 @@ function SwitchCommand({ tabs, currentTab }: { tabs: Tab[]; currentTab?: Tab }) 
                           if (event.button !== 0 || dragRef.current) return;
                           event.preventDefault();
                           event.stopPropagation();
-                          setDrag({ uid: value.uid, pointerId: event.pointerId,
+                          setDrag({ uid: value.uid, pointerId: event.pointerId, paneId,
                             order: tabs.map((tab) => tab.uid), drop: null });
                         }}
                       >

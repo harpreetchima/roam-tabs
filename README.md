@@ -35,6 +35,8 @@ View multiple pages side-by-side with independent tab strips, inspired by Obsidi
 
 - **Split a Pane:** Right-click any tab → **Split Right**, run `Roam Tabs: Split Right` from the Command Palette, or `Ctrl/Cmd + Alt + click` a link.
 - **Native + Embedded Hybrid:** The primary pane stays Roam's native view (so Daily Notes, Graph Overview, All Pages, and Roam Depot stay live beside your other panes), while secondary panes render live editable Roam pages/blocks with isolated link clicks, `Ctrl/Cmd + click` and middle-click new tabs, `Ctrl/Cmd + O`, and per-pane `‹`/`›` history buttons.
+- **Search Opens in the Active Pane:** Pages and blocks chosen from Roam's Search (click or `Enter`; `Ctrl/Cmd` or Auto Mode for a new tab), including newly created pages, open in the focused pane. The native pane keeps its page or Daily Notes.
+- **Synced Page Widths:** Roam's page width setting (`small`, `medium`, `large`, `full`) and theme width rules apply uniformly across all split panes, centered to each pane's own width.
 - **Cross-Pane Drag & Resize:** Drag tabs between pane headers to reorganize (moving the last tab out closes that pane cleanly), drag vertical splitters to resize (double-click to equalize), and cycle focus via `Roam Tabs: Focus Next Pane` / `Focus Previous Pane` / `Close Current Pane`.
 
 ### Stack Mode
@@ -50,7 +52,7 @@ Display open pages side-by-side in a horizontal overlapping stack with vertical 
 ### Tab Switcher Palette
 
 - Open via Command Palette (`Roam Tabs: Switch Tab...`) or bind a custom hotkey in Roam's hotkey settings.
-- Filter open tabs by typing, select with `Enter`, or close with `Escape`.
+- Filter open tabs by typing, select with `Enter`, or close with `Escape`. With split panes, it lists the focused pane's tabs.
 - When unfiltered, drag the handle (`⋮⋮`) to reorder tabs directly in the switcher.
 
 ### Visitor & Collaborator Settings (Admin Only)

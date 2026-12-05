@@ -60,7 +60,7 @@ function routeUid(hash: string): string | undefined {
  */
 export function initNavigationTracking(
   onNavigate: (uid: string | undefined, newTab: boolean) => void,
-  onOpenLink: (uid: string, how: LinkOpen) => boolean
+  onOpenLink: (uid: string, how: LinkOpen, item: Element) => boolean
 ): () => void {
   let disposed = false;
   let lastRoute: string | undefined;
@@ -138,8 +138,8 @@ export function initNavigationTracking(
       const uid = routeUid(window.location.hash);
       return body && uid && body.querySelector(".rm-zoom-path") === path && !isPageUid(uid) ? uid : undefined;
     },
-    open: (uid, how) => {
-      if (disposed || !onOpenLink(uid, how)) return false;
+    open: (uid, how, item) => {
+      if (disposed || !onOpenLink(uid, how, item)) return false;
       // This press is handled; its pointerdown intent must not mark a later route.
       resetPress();
       return true;

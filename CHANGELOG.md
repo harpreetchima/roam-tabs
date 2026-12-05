@@ -9,6 +9,11 @@
 
 ### Changed
 - Roam's main window and embedded panes resolve link targets with the same rules, now including tags and title-only page refs.
+- Pages and blocks opened from Roam's Search (including newly created pages) open in the currently active/focused split pane rather than always opening in the left native pane, and the Tab Switcher palette follows the focused pane.
+- Roam's page width settings (`small`, `medium`, `large`, `full`) and theme width rules now apply to all split panes, not just the native pane.
+
+### Fixed
+- Split-mode tab headers now share Roam's single topbar row alongside the left arrows and right icons (with automatic fallback to a second row only when an edge column is too narrow).
 
 ## 1.0.0
 

@@ -46,11 +46,14 @@ export function focusPaneElement(id: string) {
   focusFrame = requestAnimationFrame(focusReadyStrip);
 }
 
+// Roam's topbar search sits in .roam-main but in neither branch: opening or using it
+// keeps the focused pane, which is where its selection opens.
 function focusFromEvent(event: Event) {
   if (!visible || !(event.target instanceof Element)) return;
+  const fromFocus = event.type === "focusin";
   const pane = event.target.closest<HTMLElement>(".rt-pane, .rt-pane-header");
-  if (pane && host?.contains(pane)) markPane(pane.dataset.paneId);
-  else if (event.target.closest(".roam-body-main")) markPane(state.nativePaneId);
+  if (pane && host?.contains(pane)) markPane(pane.dataset.paneId, fromFocus);
+  else if (event.target.closest(".roam-body-main")) markPane(state.nativePaneId, fromFocus);
 }
 
 function columns(ratios: number[]) {
