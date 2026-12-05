@@ -10,7 +10,7 @@ import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, 
 import { forgetPositions, releaseForPromotion, restoreNative } from "./split/views";
 import { globalSwitchCommandOperator, renderSwitchCommand } from "./SwitchCommand";
 import { unwatchAllRoamSections, watchAllRoamSections } from "./hooks/useRememberLastEditedBlock";
-import { resolveTabMove, sameOrder, type Placement } from "./tabOrder";
+import { resolveTabInsert, resolveTabMove, sameOrder, type Placement } from "./tabOrder";
 import { syncTabContextMenu } from "./contextMenu";
 
 const Keys = {
@@ -485,6 +485,53 @@ export function moveTab(draggedUid: string, targetUid: string, placement: Placem
   const tabs = resolveTabMove(pane.tabs, draggedUid, targetUid, placement);
   if (!tabs) return false;
   commit(replacePane(state, {...pane, tabs}));
+  return true;
+}
+export function transferTab(fromPaneId: string, draggedUid: string, toPaneId: string, targetUid?: string, placement: Placement = "after"): boolean {
+  if (fromPaneId === toPaneId) return targetUid ? moveTab(draggedUid, targetUid, placement, undefined, toPaneId) : false;
+  const source = paneById(state, fromPaneId);
+  const dest = paneById(state, toPaneId);
+  const sourceIndex = source?.tabs.findIndex(t => t.uid === draggedUid) ?? -1;
+  if (!alive || isStackMode() || !source || !dest || sourceIndex < 0) return false;
+  const moved = source.tabs[sourceIndex];
+  const existing = dest.tabs.find(t => t.uid === draggedUid);
+  const merged: Tab = existing ? {...existing, ...moved, pin: existing.pin || moved.pin} : {...moved};
+  const nextDest = remember({...dest, tabs: resolveTabInsert(dest.tabs, merged, targetUid, placement), activeUid: merged.uid});
+  const remaining = source.tabs.filter(t => t.uid !== draggedUid);
+  const destIsNative = toPaneId === state.nativePaneId;
+  if (remaining.length === 0) {
+    const promotion = fromPaneId === state.nativePaneId;
+    const transfer = promotion ? releaseForPromotion(toPaneId, merged.blockUid) : undefined;
+    const panes = state.panes.filter(p => p.id !== fromPaneId).map(p => p.id === toPaneId ? nextDest : p);
+    const next = mirror(panes, promotion ? toPaneId : state.nativePaneId, toPaneId, state.collapsedUids);
+    if (destIsNative) navigationVersion++;
+    pendingPaneFocus = toPaneId;
+    commit(next);
+    forgetPositions(next.panes.map(p => p.id));
+    if (promotion) {
+      const version = ++navigationVersion;
+      void Promise.resolve(transfer.released).then(() => {
+        if (!alive || isStackMode() || navigationVersion !== version || state.nativePaneId !== toPaneId) return;
+        openTarget(merged.blockUid);
+        restoreNative(transfer.position, merged, () => paneIsFocused(toPaneId));
+      }).catch(report);
+    } else if (destIsNative) {
+      openTarget(merged.blockUid);
+    }
+    return true;
+  }
+  const sourceActiveChanged = source.activeUid === draggedUid;
+  const nextSourceActiveUid = sourceActiveChanged ? remaining[Math.min(sourceIndex, remaining.length - 1)]?.uid : source.activeUid;
+  const nextSource = sourceActiveChanged
+    ? remember({...source, tabs: remaining, activeUid: nextSourceActiveUid})
+    : {...source, tabs: remaining};
+  const sourceIsNative = fromPaneId === state.nativePaneId;
+  const panes = state.panes.map(p => p.id === fromPaneId ? nextSource : p.id === toPaneId ? nextDest : p);
+  const next = mirror(panes, state.nativePaneId, toPaneId, state.collapsedUids);
+  if (destIsNative || (sourceIsNative && sourceActiveChanged)) navigationVersion++;
+  commit(next);
+  if (destIsNative) openTarget(merged.blockUid);
+  else if (sourceIsNative && sourceActiveChanged) openTarget(selected(nextSource)?.blockUid);
   return true;
 }
 

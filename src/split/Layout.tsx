@@ -63,17 +63,26 @@ function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visi
 }
 
 function Splitter({panes, index}: {panes: Pane[]; index: number}) {
-  const drag = useRef<{pointer: number; x: number; widths: number[]; next: number[]}>();
-  const frame = useRef(0);
+  const drag = useRef<{pointer: number; x: number; widths: number[]; delta: number; el: HTMLDivElement}>();
   const ids = panes.map(p => p.id);
   const signature = JSON.stringify(ids);
+  function clearDragVisual(current?: {el: HTMLDivElement}) {
+    if (current) {
+      current.el.style.transform = "";
+      delete current.el.dataset.dragging;
+    }
+    main?.classList.remove("rt-resizing");
+  }
   useLayoutEffect(() => () => {
-    cancelAnimationFrame(frame.current); frame.current = 0;
+    clearDragVisual(drag.current);
     drag.current = undefined;
   }, [signature]);
+  function clampDelta(widths: number[], delta: number) {
+    return Math.max(MIN_WIDTH - widths[index], Math.min(widths[index + 1] - MIN_WIDTH, delta));
+  }
   function adjust(widths: number[], delta: number) {
     const next = widths.slice();
-    const bounded = Math.max(MIN_WIDTH - widths[index], Math.min(widths[index + 1] - MIN_WIDTH, delta));
+    const bounded = clampDelta(widths, delta);
     next[index] += bounded;
     next[index + 1] -= bounded;
     return next;
@@ -84,10 +93,12 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
   function finish(save: boolean) {
     const current = drag.current;
     drag.current = undefined;
-    cancelAnimationFrame(frame.current);
-    frame.current = 0;
-    if (save && current) setPaneWidths(ids, current.next);
-    else if (main && visible) main.style.setProperty("--rt-cols", columns(state.panes.map(p => p.fr)));
+    clearDragVisual(current);
+    if (save && current && current.delta !== 0) {
+      const next = adjust(current.widths, current.delta);
+      if (main && visible) main.style.setProperty("--rt-cols", columns(next));
+      setPaneWidths(ids, next);
+    }
   }
   return <div className="rt-splitter" role="separator" aria-label={`Resize panes ${index + 1} and ${index + 2}`}
     aria-orientation="vertical" aria-valuenow={Math.round(100 * panes[index].fr / (panes[index].fr + panes[index + 1].fr))}
@@ -96,17 +107,19 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
       if (e.button !== 0) return;
       e.preventDefault();
       const widths = sizes();
-      drag.current = {pointer: e.pointerId, x: e.clientX, widths, next: widths};
-      e.currentTarget.setPointerCapture(e.pointerId);
+      const el = e.currentTarget;
+      drag.current = {pointer: e.pointerId, x: e.clientX, widths, delta: 0, el};
+      el.dataset.dragging = "true";
+      main?.classList.add("rt-resizing");
+      el.setPointerCapture(e.pointerId);
     }}
     onPointerMove={e => {
       const current = drag.current;
       if (!current || current.pointer !== e.pointerId) return;
-      current.next = adjust(current.widths, e.clientX - current.x);
-      if (!frame.current) frame.current = requestAnimationFrame(() => {
-        frame.current = 0;
-        if (main && drag.current) main.style.setProperty("--rt-cols", columns(drag.current.next));
-      });
+      const bounded = clampDelta(current.widths, e.clientX - current.x);
+      current.delta = bounded;
+      // GPU-composited preview avoids per-pixel reflow of heavy Roam DOM trees.
+      current.el.style.transform = `translate3d(${bounded}px, 0, 0)`;
     }}
     onPointerUp={e => { if (drag.current?.pointer === e.pointerId) finish(true); }}
     onLostPointerCapture={() => { if (drag.current) finish(false); }}
@@ -138,10 +151,20 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
   })}</>;
 }
 
+function isWide() {
+  if (!main || !state) return false;
+  const minimum = state.panes.length * MIN_WIDTH + (state.panes.length - 1) * GUTTER;
+  return window.innerWidth >= 640 && main.clientWidth >= minimum;
+}
+
+function syncWidth() {
+  if (!root || !main || !state) return;
+  if (isWide() !== visible) paint();
+}
+
 function paint() {
   if (!root || !main) return;
-  const minimum = state.panes.length * MIN_WIDTH + (state.panes.length - 1) * GUTTER;
-  const wide = window.innerWidth >= 640 && main.clientWidth >= minimum;
+  const wide = isWide();
   if (wide !== visible) closeTabContextMenu("horizontal");
   if (visible && !wide) checkpointViews();
   visible = wide;
@@ -163,10 +186,10 @@ export function disposeSplit() {
   cancelAnimationFrame(focusFrame);
   focusFrame = 0;
   observer?.disconnect(); observer = null;
-  window.removeEventListener("resize", paint);
+  window.removeEventListener("resize", syncWidth);
   main?.removeEventListener("pointerdown", focusFromEvent, true);
   main?.removeEventListener("focusin", focusFromEvent, true);
-  main?.classList.remove("rt-split");
+  main?.classList.remove("rt-split", "rt-resizing");
   main?.style.removeProperty("--rt-cols");
   main?.style.removeProperty("--rt-native-col");
   if (host) closeTabContextMenu("horizontal");
@@ -188,9 +211,9 @@ export function renderSplit(mode: string, next: Workspace) {
     host.className = "rt-split-root";
     main.append(host);
     root = ReactDOM.createRoot(host);
-    observer = new ResizeObserver(paint);
+    observer = new ResizeObserver(syncWidth);
     observer.observe(main);
-    window.addEventListener("resize", paint);
+    window.addEventListener("resize", syncWidth);
     main.addEventListener("pointerdown", focusFromEvent, true);
     main.addEventListener("focusin", focusFromEvent, true);
   }

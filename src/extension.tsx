@@ -12,17 +12,19 @@ import {
   toggleTabPin,
   focusTab,
   moveTab,
+  transferTab,
   splitRight,
 } from "./config";
 import type { Tab } from "./type";
 import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
-import { insertionCaret, resolveTabMove, type Placement } from "./tabOrder";
+import { insertionCaret, resolveTabInsert, resolveTabMove, type Placement } from "./tabOrder";
 
 let root: ReactDOM.Root | null = null;
 let el: HTMLElement | null = null;
 let themeObserver: MutationObserver | null = null;
 let themeQuery: MediaQueryList | null = null;
 let themeFrame = 0;
+let activeTabDrag: { paneId: string; tab: Tab } | undefined;
 
 // The strip borrows Roam's own surfaces so it reads as part of the topbar and the
 // active tab merges into the page. Themes (RoamStudio included) resolve these through
@@ -131,6 +133,7 @@ function unwatchTopbar() {
 }
 
 export function disposeHorizontalApp() {
+  activeTabDrag = undefined;
   closeOwnedContextMenu();
   unwatchTheme();
   unwatchTopbar();
@@ -170,7 +173,7 @@ function openInSidebar(uid: string) {
   })).catch((error) => console.error("Roam Tabs could not open the sidebar:", error));
 }
 
-type DropIndicator = { target: string; placement: Placement; caret: { uid: string; edge: Placement } };
+type DropIndicator = { target?: string; placement: Placement; caret?: { uid: string; edge: Placement } };
 
 function TabContextMenu({ tab, count, paneId }: { tab: Tab; count: number; paneId: string }) {
   return (
@@ -196,7 +199,6 @@ function openTabMenu(paneId: string, tab: Tab, count: number, left: number, top:
 
 export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab?: Tab; paneId: string }) {
   const container = useRef<HTMLDivElement>(null);
-  const draggedUid = useRef<string | undefined>();
   const [drop, setDrop] = useState<DropIndicator | undefined>();
   const activeUid = currentTab?.uid;
   // Roving tab stop: independent of selection, so the strip stays reachable with
@@ -210,7 +212,7 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
   useEffect(() => { if (activeUid) setFocusUid(activeUid); }, [activeUid]);
 
   const finishDrag = () => {
-    draggedUid.current = undefined;
+    activeTabDrag = undefined;
     setDrop(undefined);
   };
 
@@ -275,23 +277,48 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
     };
   }, []);
 
-  const indicate = (targetUid: string, placement: Placement) => {
-    const dragged = draggedUid.current;
+  const indicate = (targetUid?: string, placement: Placement = "after") => {
+    const dragged = activeTabDrag;
     if (!dragged) return;
-    // Preview the order a drop would commit, so caret and result always agree.
-    const caret = insertionCaret(resolveTabMove(tabs, dragged, targetUid, placement), dragged);
-    if (!caret) {
-      if (drop) setDrop(undefined);
+    if (dragged.paneId === paneId) {
+      if (!targetUid) {
+        if (drop) setDrop(undefined);
+        return;
+      }
+      // Preview the order a drop would commit, so caret and result always agree.
+      const caret = insertionCaret(resolveTabMove(tabs, dragged.tab.uid, targetUid, placement), dragged.tab.uid);
+      if (!caret) {
+        if (drop) setDrop(undefined);
+        return;
+      }
+      if (drop?.target !== targetUid || drop.placement !== placement || drop.caret?.uid !== caret.uid || drop.caret?.edge !== caret.edge) {
+        setDrop({ target: targetUid, placement, caret });
+      }
       return;
     }
-    if (drop?.target !== targetUid || drop.placement !== placement || drop.caret.uid !== caret.uid || drop.caret.edge !== caret.edge) {
+    // Cross-pane drop: preview exact insertion slot in this pane (or highlight strip when empty).
+    const order = resolveTabInsert(tabs, dragged.tab, targetUid, placement);
+    const caret = insertionCaret(order, dragged.tab.uid) || undefined;
+    if (drop?.target !== targetUid || drop.placement !== placement || drop.caret?.uid !== caret?.uid || drop.caret?.edge !== caret?.edge) {
       setDrop({ target: targetUid, placement, caret });
     }
   };
 
+  const commitDrop = (targetUid?: string, placement: Placement = "after") => {
+    const dragged = activeTabDrag;
+    if (!dragged) return;
+    if (dragged.paneId === paneId) {
+      if (targetUid) moveTab(dragged.tab.uid, targetUid, placement, undefined, paneId);
+    } else {
+      transferTab(dragged.paneId, dragged.tab.uid, paneId, targetUid, placement);
+    }
+    finishDrag();
+  };
+
   const className = ["roam-tabs-container",
     overflow.start && "roam-tabs-overflow-start",
-    overflow.end && "roam-tabs-overflow-end"].filter(Boolean).join(" ");
+    overflow.end && "roam-tabs-overflow-end",
+    drop && activeTabDrag && activeTabDrag.paneId !== paneId && "roam-tabs-drop-pane"].filter(Boolean).join(" ");
 
   return (
     <div
@@ -301,6 +328,18 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
       data-pane-id={paneId}
       aria-label="Open pages"
       onScroll={updateOverflow}
+      onDragOver={(event) => {
+        if (!activeTabDrag || activeTabDrag.paneId === paneId) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        indicate(undefined, "after");
+      }}
+      onDrop={(event) => {
+        if (!activeTabDrag || activeTabDrag.paneId === paneId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        commitDrop(undefined, "after");
+      }}
       onDragLeave={(event) => {
         // Clear the caret once the pointer leaves the strip (not when moving between tabs).
         const next = event.relatedTarget as Node | null;
@@ -312,7 +351,7 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
         const tabClassName = ["roam-tab",
           active && "roam-tab-active",
           tab.pin && "roam-tab-pinned",
-          drop?.caret.uid === tab.uid && `roam-tab-drop-${drop.caret.edge}`].filter(Boolean).join(" ");
+          drop?.caret?.uid === tab.uid && `roam-tab-drop-${drop.caret.edge}`].filter(Boolean).join(" ");
         return (
           <div
             key={tab.uid}
@@ -355,28 +394,27 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
               }
             }}
             onDragStart={(event) => {
-              draggedUid.current = tab.uid;
+              activeTabDrag = { paneId, tab };
               event.dataTransfer.effectAllowed = "move";
               event.dataTransfer.setData("text/plain", tab.uid);
               event.stopPropagation();
             }}
             onDragOver={(event) => {
-              if (!draggedUid.current) return;
+              if (!activeTabDrag) return;
               event.preventDefault();
+              event.stopPropagation();
               event.dataTransfer.dropEffect = "move";
               const rect = event.currentTarget.getBoundingClientRect();
               indicate(tab.uid, event.clientX < rect.left + rect.width / 2 ? "before" : "after");
             }}
             onDrop={(event) => {
-              const dragged = draggedUid.current;
-              if (!dragged) return;
+              if (!activeTabDrag) return;
               event.preventDefault();
               event.stopPropagation();
               const rect = event.currentTarget.getBoundingClientRect();
               const placement = drop?.target === tab.uid ? drop.placement
                 : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
-              moveTab(dragged, tab.uid, placement, undefined, paneId);
-              finishDrag();
+              commitDrop(tab.uid, placement);
             }}
             onDragEnd={finishDrag}
             onContextMenu={(event) => {
