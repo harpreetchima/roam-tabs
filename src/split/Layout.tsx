@@ -250,6 +250,12 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
 }
 
 function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
+  const paneSignature = workspace.panes.map(p => p.id).join("|");
+  // Synchronously re-check row mode when panes are added, closed, or reordered so
+  // headers never flash in the wrong row for a frame.
+  useLayoutEffect(() => {
+    syncTopbar();
+  }, [paneSignature]);
   // New or reordered edge headers take the current topbar insets before they paint;
   // the frame after re-checks them against the new column widths.
   useLayoutEffect(() => {

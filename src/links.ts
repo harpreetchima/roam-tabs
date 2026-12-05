@@ -73,16 +73,20 @@ export function linkUid(item: Element, explicit: boolean, zoomedUid: ZoomedUid):
   return hashUid(item.getAttribute("href"));
 }
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+
 /**
  * How a mouse press asks to open a link, or undefined when the press is not a link
- * open this extension handles. Shift (Roam's sidebar) and Alt alone stay with Roam.
+ * open this extension handles. Shift (Roam's sidebar), Alt alone, and macOS
+ * Ctrl+click (context menu) stay with Roam / the browser.
  */
 export function linkOpenFor(e: MouseEvent): LinkOpen | undefined {
   if (e.shiftKey) return;
-  const modified = e.ctrlKey || e.metaKey;
   if (e.button === 1) return "tab";
   if (e.button !== 0) return;
-  if (e.altKey) return modified ? "panel" : undefined;
+  if (e.altKey) return (e.ctrlKey || e.metaKey) ? "panel" : undefined;
+  const modified = IS_MAC ? e.metaKey : (e.ctrlKey || e.metaKey);
+  if (IS_MAC && e.ctrlKey && !e.metaKey) return;
   return modified ? "tab" : "current";
 }
 
@@ -104,25 +108,42 @@ export type LinkRouterOptions = {
  */
 export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions) {
   let consumed: number | undefined;
+  let pendingMiddle: { item: Element; uid: string } | undefined;
   let release: ReturnType<typeof setTimeout> | undefined;
   const stop = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
-  const forget = () => { consumed = undefined; clearTimeout(release); };
+  const forget = () => { consumed = undefined; pendingMiddle = undefined; clearTimeout(release); };
   const press = (e: MouseEvent) => {
     if (e.type === "mousedown") forget();
     else if (consumed === e.button) { forget(); stop(e); return; }
+    if (e.type === "auxclick" && e.button === 1 && pendingMiddle) {
+      const { item, uid } = pendingMiddle;
+      forget();
+      stop(e);
+      if (e.target instanceof Element && item.contains(e.target)) options.open(uid, "tab", item);
+      return;
+    }
     const how = linkOpenFor(e);
     if (!how || !(e.target instanceof Element)) return;
     const item = e.target.closest(LINK_SELECTOR);
     if (!item || !options.accepts(item, how)) return;
     if (e.type === "mousedown" && e.button === 0 && item.matches(".rm-bullet, .rm-zoom-item")) return;
     const uid = linkUid(item, how !== "current", options.zoomedUid);
-    if (!uid || !options.open(uid, how, item)) return;
+    if (!uid) return;
+    // Middle-click stops autoscroll on mousedown, then opens on auxclick only if released on the link.
+    if (e.type === "mousedown" && e.button === 1) {
+      stop(e);
+      pendingMiddle = { item, uid };
+      return;
+    }
+    if (!options.open(uid, how, item)) return;
     stop(e);
     if (e.type === "mousedown") consumed = e.button;
   };
-  // A press's click is dispatched in the same task as its mouseup; a press that
-  // ends without one must not swallow a later keyboard click.
-  const up = () => { if (consumed !== undefined) { clearTimeout(release); release = setTimeout(forget); } };
+  // A press's click/auxclick is dispatched in the same task as its mouseup; a press
+  // that ends without one must not swallow a later keyboard click or stale middle press.
+  const up = () => {
+    if (consumed !== undefined || pendingMiddle) { clearTimeout(release); release = setTimeout(forget); }
+  };
   const types = ["mousedown", "click", "auxclick"] as const;
   types.forEach(type => target.addEventListener(type, press, true));
   target.addEventListener("mouseup", up, true);

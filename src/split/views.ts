@@ -180,6 +180,15 @@ export function restoreNative(position: Position | undefined, tab: Tab | undefin
   });
 }
 
+/** Restore the native pane's scroll on routes without a tab (Daily Notes, All Pages). */
+export function restoreNativeScroll(top: number, expectedHash: string) {
+  stopNativeRestore();
+  const main = document.querySelector<HTMLElement>(".roam-main");
+  if (!main || !expectedHash) return;
+  stopNativeRestore = restore({top}, () => nativeScroller(main), main, () => false,
+    () => location.hash === expectedHash);
+}
+
 export function forgetPositions(ids: string[]) {
   for (const id of positions.keys()) if (!ids.includes(id)) positions.delete(id);
 }

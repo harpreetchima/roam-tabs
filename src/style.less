@@ -780,6 +780,7 @@
       grid-row: 2;
       margin: 0;
       background: var(--roam-tabs-surface);
+      box-shadow: inset 0 -1px var(--roam-tabs-hairline);
     }
     .rt-splitter { grid-row: 2 / 4; }
   }
@@ -793,9 +794,8 @@
   margin: 0;
   // Above the bar's background (and a theme's z-index on it), like the single strip.
   z-index: calc(var(--rt-topbar-z, 0) + 1);
-  // Transparent so the live topbar shows through; the hairline matches the bar's own.
+  // Transparent so the live topbar (and its bottom hairline) shows through cleanly.
   background: transparent;
-  box-shadow: inset 0 -1px var(--roam-tabs-hairline);
   &.rt-pane-header-first { margin-left: var(--rt-topbar-left, 0px); }
   &.rt-pane-header-last { margin-right: var(--rt-topbar-right, 0px); }
   &[data-focused="true"] .roam-tab-active .roam-tab-title {
@@ -839,7 +839,11 @@
     min-height: 0;
     overflow-y: scroll;
     transition: none !important;
-    > .roam-article { font-family: var(--rt-font, inherit); }
+    > .roam-article {
+      font-family: var(--rt-font, inherit);
+      padding: 24px clamp(16px, 3%, 42px) 80px;
+      transition: none !important;
+    }
   }
 }
 .rt-resize-shield {

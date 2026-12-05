@@ -15,7 +15,9 @@ type Surface = {pane: HTMLElement; wrapper: HTMLElement; article: HTMLElement; a
 type Native = {main?: HTMLElement; app?: HTMLElement; body?: HTMLElement; wrapper?: HTMLElement; article?: HTMLElement};
 
 const SPACING = "rm-spacing--";
+const WIDTH_SIZES = new Set(["small", "medium", "large", "full"]);
 const MEASURED = new Set(["small", "medium", "large"]);
+const IGNORED_CLASSES = /^(rt-split(?:-two-row)?|bp3-overlay-open)$/;
 const SCROLLING = new Set(["auto", "scroll", "overlay"]);
 const ATTRIBUTES = ["class", "style"];
 const EMPTY: Plan = {classes: [], pane: {}, wrapper: {}, article: {}};
@@ -42,11 +44,22 @@ function touchesStylesheet(record: MutationRecord) {
     .some(node => node instanceof Element && !!node.closest("style, link"));
 }
 
+function isIgnoredClassMutation(record: MutationRecord) {
+  if (record.type !== "attributes" || record.attributeName !== "class" || !(record.target instanceof Element)) return false;
+  const before = new Set((record.oldValue || "").trim().split(/\s+/).filter(Boolean));
+  const after = new Set((record.target.getAttribute("class") || "").trim().split(/\s+/).filter(Boolean));
+  const changed: string[] = [];
+  for (const name of before) if (!after.has(name)) changed.push(name);
+  for (const name of after) if (!before.has(name)) changed.push(name);
+  return changed.length > 0 && changed.every(name => IGNORED_CLASSES.test(name));
+}
+
 function onMutations(records: MutationRecord[]) {
   let relevant = false;
   for (const record of records) {
     const head = document.head.contains(record.target);
     if (head && !touchesStylesheet(record)) continue; // e.g. the <title> on navigation
+    if (!head && isIgnoredClassMutation(record)) continue; // our own split toggles / Blueprint overlays
     relevant = true;
     // A stylesheet, theme, width setting or sidebar change can redefine the measure.
     if (head || (record.type === "attributes" && record.target !== native.article)) columns.clear();
@@ -81,14 +94,14 @@ function bind(): Native {
   mutations.disconnect();
   mutations.observe(document.head, {childList: true, subtree: true, characterData: true,
     attributes: true, attributeFilter: ["href", "media", "disabled"]});
-  mutations.observe(document.documentElement, {attributes: true, attributeFilter: ATTRIBUTES});
-  mutations.observe(document.body, {attributes: true, attributeFilter: ATTRIBUTES});
+  mutations.observe(document.documentElement, {attributes: true, attributeFilter: ATTRIBUTES, attributeOldValue: true});
+  mutations.observe(document.body, {attributes: true, attributeFilter: ATTRIBUTES, attributeOldValue: true});
   // Not `.roam-main`'s style: the splitter rewrites its grid columns every drag frame.
-  if (main) mutations.observe(main, {childList: true, attributes: true, attributeFilter: ["class"]});
-  if (app) mutations.observe(app, {attributes: true, attributeFilter: ATTRIBUTES});
-  if (body) mutations.observe(body, {childList: true, attributes: true, attributeFilter: ATTRIBUTES});
-  if (wrapper) mutations.observe(wrapper, {childList: true, attributes: true, attributeFilter: ATTRIBUTES});
-  if (article) mutations.observe(article, {attributes: true, attributeFilter: ATTRIBUTES});
+  if (main) mutations.observe(main, {childList: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true});
+  if (app) mutations.observe(app, {attributes: true, attributeFilter: ATTRIBUTES, attributeOldValue: true});
+  if (body) mutations.observe(body, {childList: true, attributes: true, attributeFilter: ATTRIBUTES, attributeOldValue: true});
+  if (wrapper) mutations.observe(wrapper, {childList: true, attributes: true, attributeFilter: ATTRIBUTES, attributeOldValue: true});
+  if (article) mutations.observe(article, {attributes: true, attributeFilter: ATTRIBUTES, attributeOldValue: true});
   resizes.disconnect();
   if (body) resizes.observe(body);
   wrapper?.addEventListener("transitionend", onTransition);
@@ -103,7 +116,9 @@ function measure({body, wrapper, article}: Native): Plan | undefined {
   const bodyStyle = getComputedStyle(body);
   const parentStyle = parent === body ? bodyStyle : getComputedStyle(parent);
   const wrapperStyle = getComputedStyle(wrapper);
-  const classes = Array.from(wrapper.classList).filter(name => name.startsWith(SPACING)).sort();
+  const classes = Array.from(wrapper.classList)
+    .filter(name => name.startsWith(SPACING) && WIDTH_SIZES.has(name.slice(SPACING.length)))
+    .sort();
   const sizes = classes.map(name => name.slice(SPACING.length));
   // `100%` in the wrapper's padding is its containing block: the parent's content box.
   const basis = parent.clientWidth - px(parentStyle.paddingLeft) - px(parentStyle.paddingRight);

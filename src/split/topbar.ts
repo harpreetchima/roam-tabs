@@ -68,6 +68,7 @@ function measureGeometry(grid: HTMLElement, bar: HTMLElement): Geometry {
   const spacer = bar.querySelector(":scope > .rm-topbar__left-spacer");
   const middle = (inner.left + inner.right) / 2;
   let beforeSpacer = !!spacer;
+  const barRect = bar.getBoundingClientRect();
   for (const child of Array.from(bar.children)) {
     if (child === spacer) {
       beforeSpacer = false;
@@ -77,16 +78,19 @@ function measureGeometry(grid: HTMLElement, bar: HTMLElement): Geometry {
     const rect = child.getBoundingClientRect();
     if (!rect.width) continue;
     const position = getComputedStyle(child).position;
-    if (position === "absolute" || position === "fixed") continue;
+    if (position === "fixed") continue;
+    if (position === "absolute" && (rect.bottom <= barRect.top || rect.top >= barRect.bottom)) continue;
     if (spacer ? beforeSpacer : rect.left + rect.width / 2 < middle) leftEdge = Math.max(leftEdge, rect.right);
     else rightEdge = Math.min(rightEdge, rect.left);
   }
   const left = Math.max(0, Math.ceil(leftEdge + CONTROL_GAP - area.left));
   const right = Math.max(0, Math.ceil(area.right - rightEdge + CONTROL_GAP));
   const sizes = tracks(grid);
+  const typingInBar = bar.contains(document.activeElement) && document.activeElement?.matches("input, textarea");
   const twoRow = sizes.length < 3 ||
-    sizes[0] - left < MIN_HEADER_WIDTH ||
-    sizes[sizes.length - 1] - right < MIN_HEADER_WIDTH;
+    (typingInBar
+      ? current.twoRow
+      : sizes[0] - left < MIN_HEADER_WIDTH || sizes[sizes.length - 1] - right < MIN_HEADER_WIDTH);
   return { left, right, z: stackLevel(grid, bar), twoRow };
 }
 

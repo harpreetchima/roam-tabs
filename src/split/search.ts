@@ -6,7 +6,6 @@ const SURFACE = [
   ".rm-find-or-create-wrapper",
   '[class*="rm-find-or-create"]',
   '[class*="rm-search"]',
-  '[class*="command-palette"]',
   ".bp3-omnibar",
 ].join(", ");
 // Inputs and menus that belong to a pane, a sidebar or Roam Tabs itself are never global search.
@@ -31,12 +30,12 @@ function inResults(el: Element) {
 
 function texts(item: Element | null | undefined) {
   if (!item) return [];
-  const found = new Set<string>();
-  for (const el of [item, ...Array.from(item.querySelectorAll("*")).slice(0, 64)]) {
-    const text = el.textContent?.trim();
-    if (text && text.length <= 1000) found.add(text);
-  }
-  return [...found];
+  // Block search results carry a body preview beneath the page title; matching only
+  // page-only items (whole-item text or explicit title node without a block preview)
+  // prevents a slow block navigation from misfiring as a same-page match.
+  if (item.querySelector(".rm-search-list-item, .rm-search-list-item-title")) return [];
+  const text = item.textContent?.trim();
+  return text && text.length <= 1000 ? [text] : [];
 }
 
 // The highlighted result: inside the focused surface (an omnibar holds its own list),
@@ -60,9 +59,10 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
   const pointer = (event: PointerEvent) => {
     if (!(event.target instanceof Element)) return;
     if (searching() && inResults(event.target)) {
-      // Shift/Alt keep Roam's sidebar behaviors; pressing the query box is not a pick.
+      // Shift/Alt keep Roam's sidebar behaviors; pressing the query box or backdrop is not a pick.
       if (event.button === 0 && !event.shiftKey && !event.altKey && !event.target.closest("input, textarea")) {
-        onPick({modified: event.ctrlKey || event.metaKey, texts: texts(event.target.closest(ITEM))});
+        const item = event.target.closest(ITEM);
+        if (item) onPick({modified: event.ctrlKey || event.metaKey, texts: texts(item)});
       }
       return;
     }

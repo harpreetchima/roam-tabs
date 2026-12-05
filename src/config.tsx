@@ -9,7 +9,7 @@ import { renderSplit, focusPaneElement, panesFit, splitVisible } from "./split/L
 import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, replacePane,
   ROUTE_FIELDS, routedPane, routeTab, splitPane, stepHistory, withoutPane, type Pane, type Workspace } from "./split/model";
 import type { LinkOpen } from "./links";
-import { forgetPositions, nativeScrollTop, releaseForPromotion, restoreNative } from "./split/views";
+import { forgetPositions, nativeScrollTop, releaseForPromotion, restoreNative, restoreNativeScroll } from "./split/views";
 import { isSearchResultTarget, trackSearchPicks, type SearchGesture } from "./split/search";
 import { globalSwitchCommandOperator, renderSwitchCommand } from "./SwitchCommand";
 import { unwatchAllRoamSections, watchAllRoamSections } from "./hooks/useRememberLastEditedBlock";
@@ -476,7 +476,7 @@ export function setPaneWidths(ids: string[], widths: number[]) {
 }
 
 export function navigateEmbedded(id: string, uid: string, how: LinkOpen) {
-  if (id !== state.nativePaneId) openLink(id, uid, how);
+  if (id !== state.nativePaneId) openLink(id, uid, how, true);
 }
 
 /**
@@ -484,18 +484,24 @@ export function navigateEmbedded(id: string, uid: string, how: LinkOpen) {
  * Search result while an embedded pane is focused, which targets that pane.
  */
 export function openNativeLink(uid: string, how: LinkOpen, target?: Element) {
-  const paneId = target && isSearchResultTarget(target) ? commandPane().id : state.nativePaneId;
-  return openLink(paneId, uid, how);
+  const fromSearch = !!target && isSearchResultTarget(target);
+  const paneId = fromSearch ? commandPane().id : state.nativePaneId;
+  const handled = openLink(paneId, uid, how, false);
+  // Dismiss the search box when we intercepted a Search result directly.
+  if (handled && fromSearch && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+  return handled;
 }
 
 /**
  * Opens a link clicked in pane `id`: in its current tab, in a new tab (selected
  * only with Auto-Focus New Tabs on), or in a new pane to its right. Without room
  * for another pane, as in Stack Mode or a narrow window, a new pane falls back to a
- * new tab. Returns false when the native pane leaves the press to Roam: a plain
- * click (Roam's own router reports the route), or a target that does not resolve.
+ * focused new tab. Returns false when the native/window router leaves the press to
+ * Roam: a plain click, or a target that does not resolve.
  */
-function openLink(id: string, uid: string, how: LinkOpen): boolean {
+function openLink(id: string, uid: string, how: LinkOpen, swallowOnMiss: boolean): boolean {
   const pane = paneById(state, id);
   const native = id === state.nativePaneId;
   if (!alive || !pane || (native && how === "current")) return false;
@@ -504,16 +510,18 @@ function openLink(id: string, uid: string, how: LinkOpen): boolean {
     entity = window.roamAlphaAPI.data.pull(ROUTE_FIELDS, [":block/uid", uid]);
   } catch (error) {
     report(error);
-    return !native;
+    return swallowOnMiss;
   }
   const tab = routeTab(uid, entity);
-  if (!tab) return !native;
+  if (!tab) return swallowOnMiss;
   clearSearchPick();
+  let forceFocus = false;
   if (how === "panel") {
     if (!isStackMode() && panesFit(state.panes.length + 1)) { openPane(pane, tab); return true; }
     how = "tab";
+    forceFocus = true;
   }
-  const focus = how === "current" || isAutoFocusNewTab();
+  const focus = how === "current" || forceFocus || isAutoFocusNewTab();
   const next = routedPane(pane, uid, entity, {newTab: how === "tab", focus});
   if (native && focus) {
     navigationVersion++;
@@ -675,8 +683,11 @@ export async function handleNavigation(uid: string | undefined, newTab = false) 
     }
   }
   const pick = takeSearchPick();
-  if (pick && uid && pick.paneId !== state.nativePaneId) return routeSearch(pick, uid, newTab || pick.modified);
-  return adoptNative(uid, newTab || !!pick?.modified, restoredRoute);
+  const modified = newTab || !!pick?.modified;
+  if (pick && uid && (pick.paneId !== state.nativePaneId || (modified && !isAutoFocusNewTab()))) {
+    return routeSearch(pick, uid, modified);
+  }
+  return adoptNative(uid, modified, restoredRoute);
 }
 
 async function adoptNative(uid: string | undefined, newTab: boolean, restoredRoute = false) {
@@ -714,8 +725,9 @@ function onSearchPick({modified, texts}: SearchGesture) {
   // route event arrives.
   const paneId = canRouteToPane(state.focusedPaneId) ? state.focusedPaneId : state.nativePaneId;
   const embedded = paneId !== state.nativePaneId;
+  const keepNative = embedded || (modified && !isAutoFocusNewTab());
   const pick: SearchPick = {paneId, route: routeUid, hash: location.hash, modified, time: performance.now(),
-    scrollTop: embedded ? nativeScrollTop() : undefined};
+    scrollTop: keepNative ? nativeScrollTop() : undefined};
   searchPick = pick;
   // Choosing the page Roam already shows natively changes no route, so no route event
   // will claim the pick. Recognize that result by its title and route it here instead.
@@ -744,13 +756,14 @@ async function routeSearch(pick: SearchPick, uid: string, newTab: boolean) {
     entity = load();
   }
   const pane = paneById(state, pick.paneId);
-  if (!entity || !pane || !canRouteToPane(pane.id)) return adoptNative(uid, newTab);
+  const native = pick.paneId === state.nativePaneId;
+  if (!entity || !pane || (!native && !canRouteToPane(pane.id))) return adoptNative(uid, newTab);
   const focus = !newTab || isAutoFocusNewTab();
   const next = routedPane(pane, uid, entity, {newTab, auto: isAutoOpenNewTab(), focus});
   globalSwitchCommandOperator.close();
-  focusHold = {paneId: pane.id, until: performance.now() + FOCUS_HOLD_MS};
   if (next !== pane) commit(replacePane(state, next, pane.id));
   else markPane(pane.id);
+  if (!native) focusHold = {paneId: pane.id, until: performance.now() + FOCUS_HOLD_MS};
   restoreNativeRoute(pick, uid);
 }
 
@@ -788,8 +801,9 @@ function restoreNativeRoute(pick: SearchPick, redirected: string) {
       return;
     }
     const tab = state.activeTab;
-    if (pick.scrollTop !== undefined && pick.route && tab?.blockUid === pick.route) {
-      restoreNative({top: pick.scrollTop}, tab, () => false);
+    if (pick.scrollTop !== undefined) {
+      if (pick.route && tab?.blockUid === pick.route) restoreNative({top: pick.scrollTop}, tab, () => false);
+      else restoreNativeScroll(pick.scrollTop, restore.hash);
     }
   }, 0);
 }
