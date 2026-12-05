@@ -760,7 +760,9 @@
     min-width: 0;
     min-height: 0;
     transition: none !important;
-    .roam-article { transition: none !important; }
+    // Roam animates the page-width padding over 300ms; restarted on every drag frame it
+    // would trail the splitter, and widthSync must read the settled value.
+    .rm-article-wrapper, .roam-article { transition: none !important; }
   }
   > .rt-split-root { display: contents; }
 }
@@ -799,13 +801,16 @@
   color: var(--rt-text);
   background-color: var(--roam-tabs-canvas-bg, var(--rs-main-background));
   font-size: var(--rt-font-size, inherit);
-  > .roam-article {
+  // Mirrors the native `.rm-article-wrapper` scroller: Roam's own rules supply the
+  // page-width padding and `.roam-article` inset, widthSync adds the native measurements.
+  // Padding (not an inner max-width) keeps the scrollbar on the pane's right edge.
+  > .rt-pane-scroll {
     box-sizing: border-box;
     height: 100%;
     min-height: 0;
-    overflow: auto;
-    font-family: var(--rt-font, inherit);
-    padding: 24px clamp(16px, 3%, 42px) 80px;
+    overflow-y: scroll;
+    transition: none !important;
+    > .roam-article { font-family: var(--rt-font, inherit); }
   }
 }
 .rt-resize-shield {

@@ -64,8 +64,9 @@ function restore(position: Position, resolve: () => HTMLElement | null, observe:
   return stop;
 }
 
-function mountView(id: string, root: HTMLElement, leaf: HTMLDivElement, canFocus: () => boolean,
-  navigate: (uid: string, how: LinkOpen) => void) {
+// `scroller` is the pane's padded scroll container; Roam renders into `leaf` inside it.
+function mountView(id: string, root: HTMLElement, scroller: HTMLElement, leaf: HTMLDivElement,
+  canFocus: () => boolean, navigate: (uid: string, how: LinkOpen) => void) {
   let view = "";
   let disposed = false;
   let editor: Editor | undefined;
@@ -78,8 +79,8 @@ function mountView(id: string, root: HTMLElement, leaf: HTMLDivElement, canFocus
     if (leaf.contains(document.activeElement) && document.activeElement instanceof HTMLTextAreaElement) {
       editor = rememberEditor(document.activeElement) || editor;
     }
-    if (!leaf.getClientRects().length && saved.has(view)) return saved.get(view);
-    return {top: leaf.scrollTop, editor};
+    if (!scroller.getClientRects().length && saved.has(view)) return saved.get(view);
+    return {top: scroller.scrollTop, editor};
   }
   let rendered = "";
   const checkpoint = () => { if (view && rendered === view) saved.set(view, capture()); };
@@ -87,8 +88,8 @@ function mountView(id: string, root: HTMLElement, leaf: HTMLDivElement, canFocus
     if (rendered === view) return;
     rendered = view;
     const previous = saved.get(view);
-    if (previous) cancelRestore = restore(previous, () => leaf, leaf, canFocus);
-  }, controllers, () => composing || !!pointers.size);
+    if (previous) cancelRestore = restore(previous, () => scroller, leaf, canFocus, () => !!leaf.firstElementChild);
+  }, controllers, () => composing || !!pointers.size, scroller);
   const stopRouter = attachPaneRouter(root, () => view, navigate);
   function blur(e: FocusEvent) {
     if (e.target instanceof HTMLTextAreaElement && leaf.contains(e.target)) {

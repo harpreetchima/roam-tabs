@@ -6,6 +6,7 @@ import { activeTab, type Pane, type Workspace } from "./model";
 import { attachView, checkpointViews } from "./views";
 import { closeTabContextMenu } from "../contextMenu";
 import { isSplitResizing, setSplitResizing } from "./resizeState";
+import { trackPaneWidth } from "./widthSync";
 
 const MIN_WIDTH = 240;
 const GUTTER = 6;
@@ -61,18 +62,24 @@ function pixelColumns(widths: number[]) {
 
 function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visible: boolean}) {
   const ref = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const leaf = useRef<HTMLDivElement>(null);
   const view = useRef<ReturnType<typeof attachView>>();
+  useLayoutEffect(() => trackPaneWidth(ref.current, scroller.current, leaf.current), []);
   useLayoutEffect(() => {
-    const controller = attachView(pane.id, ref.current, leaf.current, () => paneIsFocused(pane.id),
+    const controller = attachView(pane.id, ref.current, scroller.current, leaf.current, () => paneIsFocused(pane.id),
       (uid, how) => navigateEmbedded(pane.id, uid, how));
     view.current = controller;
     return () => { view.current = undefined; void controller.dispose(); };
   }, [pane.id]);
   const tab = activeTab(pane);
   useLayoutEffect(() => { view.current?.show(visible ? tab : undefined); }, [visible, tab]);
+  // Same wrapper > article structure as Roam's native pane, so its page width rules
+  // (mirrored `rm-spacing--*` classes, see widthSync) apply to this pane's own width.
   return <section className="rt-pane" data-pane-id={pane.id} style={{gridColumn: column}} ref={ref}
-    aria-label={tab?.title || "Pane"}><div className="roam-article" ref={leaf} /></section>;
+    aria-label={tab?.title || "Pane"}>
+    <div className="rm-article-wrapper rt-pane-scroll" ref={scroller}><div className="roam-article" ref={leaf} /></div>
+  </section>;
 }
 
 type DragState = {
