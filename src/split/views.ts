@@ -1,6 +1,7 @@
 import { createEmbeddedPage, type EmbeddedPage } from "../stack/embeddedPage";
 import type { Tab } from "../type";
 import { attachPaneRouter } from "./router";
+import type { LinkOpen } from "../links";
 
 type Editor = {blockUid: string; selection: {start: number; end: number}};
 type Position = {top: number; editor?: Editor};
@@ -63,8 +64,9 @@ function restore(position: Position, resolve: () => HTMLElement | null, observe:
   return stop;
 }
 
-function mountView(id: string, root: HTMLElement, leaf: HTMLDivElement, canFocus: () => boolean,
-  navigate: (uid: string, newTab: boolean) => void) {
+// `scroller` is the pane's padded scroll container; Roam renders into `leaf` inside it.
+function mountView(id: string, root: HTMLElement, scroller: HTMLElement, leaf: HTMLDivElement,
+  canFocus: () => boolean, navigate: (uid: string, how: LinkOpen) => void) {
   let view = "";
   let disposed = false;
   let editor: Editor | undefined;
@@ -77,8 +79,8 @@ function mountView(id: string, root: HTMLElement, leaf: HTMLDivElement, canFocus
     if (leaf.contains(document.activeElement) && document.activeElement instanceof HTMLTextAreaElement) {
       editor = rememberEditor(document.activeElement) || editor;
     }
-    if (!leaf.getClientRects().length && saved.has(view)) return saved.get(view);
-    return {top: leaf.scrollTop, editor};
+    if (!scroller.getClientRects().length && saved.has(view)) return saved.get(view);
+    return {top: scroller.scrollTop, editor};
   }
   let rendered = "";
   const checkpoint = () => { if (view && rendered === view) saved.set(view, capture()); };
@@ -86,8 +88,8 @@ function mountView(id: string, root: HTMLElement, leaf: HTMLDivElement, canFocus
     if (rendered === view) return;
     rendered = view;
     const previous = saved.get(view);
-    if (previous) cancelRestore = restore(previous, () => leaf, leaf, canFocus);
-  }, controllers, () => composing || !!pointers.size);
+    if (previous) cancelRestore = restore(previous, () => scroller, leaf, canFocus, () => !!leaf.firstElementChild);
+  }, controllers, () => composing || !!pointers.size, scroller);
   const stopRouter = attachPaneRouter(root, () => view, navigate);
   function blur(e: FocusEvent) {
     if (e.target instanceof HTMLTextAreaElement && leaf.contains(e.target)) {
@@ -157,19 +159,34 @@ export function releaseForPromotion(id: string, uid?: string) {
   return {position: positions.get(id)?.get(uid), released: view?.dispose()};
 }
 
+function nativeScroller(main: HTMLElement | null) {
+  return main?.querySelector<HTMLElement>(".roam-body-main .rm-article-wrapper") || main?.querySelector<HTMLElement>(".roam-body-main");
+}
+
+export function nativeScrollTop() {
+  return nativeScroller(document.querySelector<HTMLElement>(".roam-main"))?.scrollTop;
+}
+
 export function restoreNative(position: Position | undefined, tab: Tab | undefined, canFocus: () => boolean) {
   stopNativeRestore();
   const main = document.querySelector<HTMLElement>(".roam-main");
   if (!position || !main || !tab) return;
   const uid = tab.blockUid || tab.uid;
-  stopNativeRestore = restore(position,
-    () => main.querySelector<HTMLElement>(".roam-body-main .rm-article-wrapper") || main.querySelector(".roam-body-main"),
-    main, canFocus, scope => {
-      const route = location.hash.split("/page/")[1]?.split("?")[0];
-      if (route !== encodeURIComponent(uid)) return false;
-      // The hash can settle before Roam replaces the old native article.
-      return !!scope.querySelector(`[id^="block-input-"][id*="-${CSS.escape(uid)}-"], [id^="block-input-"][id$="-${CSS.escape(uid)}"]`);
-    });
+  stopNativeRestore = restore(position, () => nativeScroller(main), main, canFocus, scope => {
+    const route = location.hash.split("/page/")[1]?.split("?")[0];
+    if (route !== encodeURIComponent(uid)) return false;
+    // The hash can settle before Roam replaces the old native article.
+    return !!scope.querySelector(`[id^="block-input-"][id*="-${CSS.escape(uid)}-"], [id^="block-input-"][id$="-${CSS.escape(uid)}"]`);
+  });
+}
+
+/** Restore the native pane's scroll on routes without a tab (Daily Notes, All Pages). */
+export function restoreNativeScroll(top: number, expectedHash: string) {
+  stopNativeRestore();
+  const main = document.querySelector<HTMLElement>(".roam-main");
+  if (!main || !expectedHash) return;
+  stopNativeRestore = restore({top}, () => nativeScroller(main), main, () => false,
+    () => location.hash === expectedHash);
 }
 
 export function forgetPositions(ids: string[]) {

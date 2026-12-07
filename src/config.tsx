@@ -1,13 +1,16 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { Switch } from "@blueprintjs/core";
 import { ClientConfig } from "./ClientConfig";
 import type { CacheTab, Tab } from "./type";
 import type { RoamExtensionAPI } from "roam-types";
 import { renderApp } from "./stack";
 import { renderHorizontalApp } from "./extension";
-import { renderSplit, focusPaneElement, splitVisible } from "./split/Layout";
+import { renderSplit, focusPaneElement, panesFit, splitVisible } from "./split/Layout";
 import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, replacePane,
-  ROUTE_FIELDS, routedPane, splitPane, stepHistory, withoutPane, type Pane, type Workspace } from "./split/model";
-import { forgetPositions, releaseForPromotion, restoreNative } from "./split/views";
+  ROUTE_FIELDS, routedPane, routeTab, splitPane, stepHistory, withoutPane, type Pane, type Workspace } from "./split/model";
+import type { LinkOpen } from "./links";
+import { forgetPositions, nativeScrollTop, releaseForPromotion, restoreNative, restoreNativeScroll } from "./split/views";
+import { isSearchResultTarget, trackSearchPicks, type SearchGesture } from "./split/search";
 import { globalSwitchCommandOperator, renderSwitchCommand } from "./SwitchCommand";
 import { unwatchAllRoamSections, watchAllRoamSections } from "./hooks/useRememberLastEditedBlock";
 import { resolveTabInsert, resolveTabMove, sameOrder, type Placement } from "./tabOrder";
@@ -17,12 +20,14 @@ const Keys = {
   Auto: "Auto", Tabs: "Tabs", ClientConfig: "ClientConfig",
   ClientCanSaveConfig: "ClientCanSaveConfig", TabMode: "TabMode",
   StackPageWidth: "StackPageWidth", StackRememberLastEditedBlock: "StackRememberLastEditedBlock",
+  AutoFocusNewTab: "AutoFocusNewTab",
 };
 
 let API: RoamExtensionAPI;
 let alive = false;
 let state = normalizeWorkspace(null);
 let preferences: Record<string, any> = {};
+const preferenceListeners = new Set<() => void>();
 let renderTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingSave: CacheTab | undefined;
@@ -43,6 +48,32 @@ let queued: { uid?: string } | undefined;
 let openLoop: Promise<void> | undefined;
 const issued = new Set<string>();
 let flushOnStop: Promise<void> | undefined;
+// A Search selection belongs to the pane focused when it was made. Roam still routes its
+// native window first; a pick aimed at an embedded pane opens there instead, and the
+// native window is put back on the route it showed (`restoring` swallows that return).
+type SearchPick = { paneId: string; route?: string; hash: string; entry?: string; scrollTop?: number; modified: boolean; time: number };
+type Restore = {
+  pick: SearchPick; key: string; hash: string; redirected: string; until: number;
+  /** A return has been issued, and whether its route has been reported since. */
+  sent: boolean; returned: boolean;
+  /** Returns issued so far, and whether the next must open the route through Roam's API. */
+  attempts: number; direct: boolean;
+  /** The user pressed or typed since the pick: a later redirected route is theirs. */
+  acted: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+};
+const SEARCH_PICK_MS = 2500;
+const SAME_ROUTE_MS = 350;
+const RESTORE_MS = 2000;
+const RETURN_CHECK_MS = 600;
+const VERIFY_MS = 250;
+const MAX_RETURNS = 3;
+const FOCUS_HOLD_MS = 1500;
+let searchPick: SearchPick | undefined;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let restoring: Restore | undefined;
+let focusHold: { paneId: string; until: number } | undefined;
+let stopSearchPicks = () => {};
 let identity = { uid: "", admin: false, key: "" };
 const metrics = { renders: 0, writes: 0, navigations: 0, lookups: 0 };
 
@@ -147,7 +178,9 @@ function renderAppForConfig() {
     renderSplit(mode, state);
     renderHorizontalApp(tabs, activeTab, state.nativePaneId);
     renderApp(mode, tabs, activeTab, getStackPageWidth(), collapsedUids || []);
-    renderSwitchCommand(tabs, activeTab);
+    // After renderSplit, so the switcher follows the pane palette commands act on.
+    const pane = commandPane();
+    renderSwitchCommand(pane.tabs, selected(pane), pane.id);
     if (pendingPaneFocus === state.focusedPaneId) focusPaneElement(pendingPaneFocus);
     pendingPaneFocus = undefined;
     metrics.renders++;
@@ -174,11 +207,26 @@ function setPreference(key: string, value: any) {
     openTarget(tab ? tab.blockUid || tab.uid : undefined);
   }
   writeSetting(key, value);
+  preferenceListeners.forEach(listener => listener());
   if (key === Keys.StackRememberLastEditedBlock) {
     if (value) watchAllRoamSections();
     else unwatchAllRoamSections();
   }
   renderAppForConfig();
+}
+
+// Roam's built-in switch shows an unset setting as off. This one shows the effective
+// value (on until turned off) for admins and collaborators alike, and follows the
+// palette toggle while the settings panel is open.
+function AutoFocusSwitch() {
+  const [checked, setChecked] = useState(isAutoFocusNewTab);
+  useEffect(() => {
+    const sync = () => setChecked(isAutoFocusNewTab());
+    preferenceListeners.add(sync);
+    return () => { preferenceListeners.delete(sync); };
+  }, []);
+  return <Switch checked={checked} aria-label="Auto-Focus New Tabs"
+    onChange={event => setPreference(Keys.AutoFocusNewTab, event.currentTarget.checked)} />;
 }
 
 export function initConfig(extensionAPI: RoamExtensionAPI) {
@@ -188,6 +236,9 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   routeUid = undefined;
   initialRoute = true;
   resetNavigationQueue();
+  resetSearchRouting();
+  stopSearchPicks();
+  stopSearchPicks = trackSearchPicks(onSearchPick, onSearchOther);
   preferences = {};
   for (const key of Object.values(Keys)) preferences[key] = API.settings.get(key);
   const user = (window.roamAlphaAPI as any).user;
@@ -210,6 +261,7 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   add("Tabs: Change to Horizontal Mode", () => setPreference(Keys.TabMode, "horizontal"));
   add("Roam Tabs: Change to Stack Mode", () => setPreference(Keys.TabMode, "stack"));
   add("Roam Tabs: Toggle Auto Mode", () => setPreference(Keys.Auto, !isAutoOpenNewTab()));
+  add("Roam Tabs: Toggle Auto-Focus New Tabs", () => setPreference(Keys.AutoFocusNewTab, !isAutoFocusNewTab()));
   add("Roam Tabs: Switch Tab...", () => globalSwitchCommandOperator.open());
   add("Roam Tabs: Split Right", () => splitRight(commandPane().id));
   add("Roam Tabs: Close Current Pane", () => closePane(commandPane().id));
@@ -225,6 +277,9 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
     settings: [
       { id: Keys.Auto, name: "Auto Mode", description: "Automatically open links in new tabs",
         action: { type: "switch", onChange: (event: {target: {checked: boolean}}) => setPreference(Keys.Auto, event.target.checked) } },
+      { id: Keys.AutoFocusNewTab, name: "Auto-Focus New Tabs",
+        description: "Switch to a tab opened with Ctrl/Cmd+click or middle-click. Turn off to open it in the background.",
+        action: { type: "reactComponent", component: AutoFocusSwitch } },
       { id: Keys.TabMode, name: "Tab Display Mode", description: "Horizontal tabs or stacked pages",
         action: { type: "select", items: ["horizontal", "stack"], onChange: (mode: string) => setPreference(Keys.TabMode, mode) } },
       { id: Keys.StackPageWidth, name: "Stack Page Width", description: "Width of an expanded stack page in pixels (default 650).",
@@ -267,12 +322,22 @@ function resetNavigationQueue() {
   issued.clear();
 }
 
+function resetSearchRouting() {
+  clearSearchPick();
+  endRestore();
+  focusHold = undefined;
+}
+
 export function stopConfig() {
   const wasAlive = alive;
   alive = false;
   navigationVersion++;
   resetNavigationQueue();
+  stopSearchPicks();
+  stopSearchPicks = () => {};
+  resetSearchRouting();
   pendingPaneFocus = undefined;
+  preferenceListeners.clear();
   clearTimeout(renderTimer);
   renderTimer = undefined;
   clearTimeout(saveTimer);
@@ -292,6 +357,8 @@ export async function disposeConfig() {
 
 export function loadTabsFromSettings(): Workspace { return state; }
 export function isAutoOpenNewTab(): boolean { return preferences[Keys.Auto] === true; }
+/** Explicit new-tab opens select the new tab unless this is turned off. Default on. */
+export function isAutoFocusNewTab(): boolean { return preferences[Keys.AutoFocusNewTab] !== false; }
 export function isClientCanSaveConfig(): boolean { return !!preferences[Keys.ClientCanSaveConfig]; }
 export function getTabMode(): "horizontal" | "stack" { return preferences[Keys.TabMode] === "stack" ? "stack" : "horizontal"; }
 export function isStackMode(): boolean { return getTabMode() === "stack"; }
@@ -356,7 +423,13 @@ function commandPane() {
   return paneById(state, splitVisible() ? state.focusedPaneId : state.nativePaneId);
 }
 
-export function markPane(id: string) {
+export function markPane(id: string, fromFocus = false) {
+  if (focusHold) {
+    // Roam may focus an editor in its native window while that window still shows a
+    // route that Search sent to another pane. Only a press or command moves focus then.
+    if (fromFocus && id !== focusHold.paneId && performance.now() < focusHold.until) return;
+    if (!fromFocus) focusHold = undefined;
+  }
   if (state.focusedPaneId !== id && paneById(state, id)) commit({...state, focusedPaneId: id});
 }
 export function paneIsFocused(id: string) { return alive && state.focusedPaneId === id; }
@@ -379,11 +452,13 @@ export function splitRight(id = state.nativePaneId, uid?: string) {
     const title = window.roamAlphaAPI.data.pull("[:node/title]", [":block/uid", daily])?.[":node/title"];
     if (typeof title === "string") tab = {uid: daily, blockUid: daily, title, pin: false};
   }
-  if (tab) {
-    const next = splitPane(state, source, tab);
-    pendingPaneFocus = next.focusedPaneId;
-    commit(next);
-  }
+  if (tab) openPane(source, tab);
+}
+
+function openPane(source: Pane, tab: Tab) {
+  const next = splitPane(state, source, tab);
+  pendingPaneFocus = next.focusedPaneId;
+  commit(next);
 }
 
 export function closePane(id: string) {
@@ -412,19 +487,82 @@ export function setPaneWidths(ids: string[], widths: number[]) {
     state.nativePaneId, state.focusedPaneId, state.collapsedUids));
 }
 
-export function navigateEmbedded(id: string, uid: string, newTab: boolean) {
+export function navigateEmbedded(id: string, uid: string, how: LinkOpen) {
+  if (id !== state.nativePaneId) openLink(id, uid, how, true);
+}
+
+/**
+ * A link opened outside embedded panes belongs to the native pane, except Search
+ * results and left-sidebar links, which target the currently focused pane.
+ */
+export function openNativeLink(uid: string, how: LinkOpen, target?: Element) {
+  const fromSearch = !!target && isSearchResultTarget(target);
+  const fromSidebar = !!target && !!target.closest(".roam-sidebar-container");
+  const paneId = (fromSearch || fromSidebar) ? commandPane().id : state.nativePaneId;
+  const handled = openLink(paneId, uid, how, false);
+  // Dismiss the search box when we intercepted a Search result directly.
+  if (handled && fromSearch && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+  return handled;
+}
+
+/**
+ * Opens a link clicked in pane `id`: in its current tab, in a new tab (selected
+ * only with Auto-Focus New Tabs on), or in a new pane to its right. Without room
+ * for another pane, as in Stack Mode or a narrow window, a new pane falls back to a
+ * focused new tab. Returns false when the native/window router leaves the press to
+ * Roam: a plain click, or a target that does not resolve.
+ */
+function openLink(id: string, uid: string, how: LinkOpen, swallowOnMiss: boolean): boolean {
   const pane = paneById(state, id);
-  if (!alive || !pane || id === state.nativePaneId) return;
+  const native = id === state.nativePaneId;
+  if (!alive || !pane || (native && how === "current")) return false;
+  let entity: any;
   try {
-    const entity = window.roamAlphaAPI.data.pull(ROUTE_FIELDS, [":block/uid", uid]);
-    const next = routedPane(pane, uid, entity, newTab, false);
-    if (next !== pane) commit(replacePane(state, next, id));
-  } catch (error) { report(error); }
+    entity = window.roamAlphaAPI.data.pull(ROUTE_FIELDS, [":block/uid", uid]);
+  } catch (error) {
+    report(error);
+    return swallowOnMiss;
+  }
+  const tab = routeTab(uid, entity);
+  if (!tab) return swallowOnMiss;
+  clearSearchPick();
+  let forceFocus = false;
+  if (how === "panel") {
+    if (!isStackMode() && panesFit(state.panes.length + 1)) { openPane(pane, tab); return true; }
+    how = "tab";
+    forceFocus = true;
+  }
+  const focus = how === "current" || forceFocus || isAutoFocusNewTab();
+  const next = routedPane(pane, uid, entity, {newTab: how === "tab", auto: isAutoOpenNewTab(), focus});
+  if (native && focus) {
+    navigationVersion++;
+    commit(replacePane(state, next, id));
+    openTarget(selected(next)?.blockUid);
+  } else if (next !== pane) {
+    // Background tabs leave Roam's main window and the pane's view where they are.
+    commit(replacePane(state, next, id));
+  }
+  return true;
 }
 
 export function paneHistory(id: string, delta: number) {
   const p = paneById(state, id);
-  if (p && id !== state.nativePaneId) commit(replacePane(state, stepHistory(p, delta), id));
+  if (!alive || !p || id === state.nativePaneId) return;
+  const next = stepHistory(p, delta);
+  // At either end of its history the pane stays put, but the press still focuses it.
+  if (next !== p || state.focusedPaneId !== id) commit(replacePane(state, next, id));
+}
+
+/**
+ * The embedded pane a mouse Back/Forward press steps: `pointed` (the pane under the
+ * pointer), else the focused pane. Undefined leaves the press to the browser, which
+ * moves Roam's native window.
+ */
+export function paneHistoryTarget(pointed = state.focusedPaneId) {
+  if (!alive || isStackMode() || !splitVisible()) return;
+  return pointed !== state.nativePaneId && paneById(state, pointed) ? pointed : undefined;
 }
 
 function selectPane(pane: Pane, navigate = true) {
@@ -541,6 +679,23 @@ export async function handleNavigation(uid: string | undefined, newTab = false) 
   initialRoute = false;
   routeUid = uid;
   const key = keyOf(uid);
+  if (restoring) {
+    const restore = restoring;
+    if (performance.now() < restore.until) {
+      // The native window is back where it was before Search; its pane never changed.
+      // Stay armed for the rest of the window: Roam can still report the Search route
+      // again (a new page settling), and its view is checked against the URL.
+      if (key === restore.key) { returned(restore); return; }
+      if (key === restore.redirected) {
+        // Roam repeating its own route before the return lands changes nothing. After
+        // it lands, the same route without a user gesture is a late follow-up from
+        // the Search handler: send the native window back again.
+        if (!restore.returned) return;
+        if (!restore.acted) { restore.returned = false; scheduleReturn(restore, 0); return; }
+      }
+    }
+    endRestore();
+  }
   if (intent) {
     if (intent.key === key) {
       resetNavigationQueue();
@@ -560,9 +715,222 @@ export async function handleNavigation(uid: string | undefined, newTab = false) 
       resetNavigationQueue();
     }
   }
+  const pick = takeSearchPick();
+  const modified = newTab || !!pick?.modified;
+  if (pick && uid && (pick.paneId !== state.nativePaneId || (modified && !isAutoFocusNewTab()))) {
+    return routeSearch(pick, uid, modified);
+  }
+  return adoptNative(uid, modified, restoredRoute);
+}
+
+async function adoptNative(uid: string | undefined, newTab: boolean, restoredRoute = false) {
   if (!restoredRoute) markPane(state.nativePaneId);
   globalSwitchCommandOperator.close();
   await adoptRoute(uid, {newTab, selectOnly: false});
+}
+
+function canRouteToPane(id: string) {
+  return alive && !isStackMode() && splitVisible() && id !== state.nativePaneId && !!paneById(state, id);
+}
+
+function pullRoute(uid: string) {
+  try {
+    return window.roamAlphaAPI.data.pull(ROUTE_FIELDS, [":block/uid", uid]);
+  } catch (error) { report(error); }
+}
+
+function clearSearchPick() {
+  searchPick = undefined;
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+}
+
+function takeSearchPick() {
+  const pick = searchPick;
+  clearSearchPick();
+  return pick && performance.now() - pick.time < SEARCH_PICK_MS ? pick : undefined;
+}
+
+// Any other press or key: a stale pick cannot claim a later route, and a route that
+// follows the user's own input is never undone as a Search follow-up.
+function onSearchOther() {
+  clearSearchPick();
+  if (restoring) restoring.acted = true;
+}
+
+function onSearchPick({modified, texts}: SearchGesture) {
+  clearSearchPick();
+  if (restoring) restoring.acted = true;
+  if (!alive) return;
+  // Capture the target now: Roam can focus an editor in its native window before the
+  // route event arrives.
+  const paneId = canRouteToPane(state.focusedPaneId) ? state.focusedPaneId : state.nativePaneId;
+  const embedded = paneId !== state.nativePaneId;
+  const keepNative = embedded || (modified && !isAutoFocusNewTab());
+  const pick: SearchPick = {paneId, route: routeUid, hash: location.hash, entry: navigationApi()?.currentEntry?.key,
+    modified, time: performance.now(), scrollTop: keepNative ? nativeScrollTop() : undefined};
+  searchPick = pick;
+  // Choosing the page Roam already shows natively changes no route, so no route event
+  // will claim the pick. Recognize that result by its title and route it here instead.
+  const route = pick.route;
+  if (!embedded || !route || intent) return;
+  const title = pullRoute(route)?.[":node/title"];
+  if (typeof title !== "string" || !texts.includes(title)) return;
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined;
+    if (searchPick !== pick || intent || routeUid !== route) return;
+    clearSearchPick();
+    void routeSearch(pick, route, modified).catch(report);
+  }, SAME_ROUTE_MS);
+}
+
+async function routeSearch(pick: SearchPick, uid: string, newTab: boolean) {
+  // Roam can focus an editor in its native window (a new page's first block) while the
+  // graph catches up below; that must not take focus from the pane Search targets.
+  if (pick.paneId !== state.nativePaneId) holdFocus(pick.paneId);
+  const load = () => {
+    const entity = pullRoute(uid);
+    return routeTab(uid, entity) ? entity : undefined;
+  };
+  let entity = load();
+  // A page created from Search can reach the route just before the graph has it.
+  for (let tries = 0; !entity && tries < 10; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (!alive || routeUid !== uid) return;
+    entity = load();
+  }
+  const pane = paneById(state, pick.paneId);
+  const native = pick.paneId === state.nativePaneId;
+  if (!entity || !pane || (!native && !canRouteToPane(pane.id))) return adoptNative(uid, newTab);
+  const focus = !newTab || isAutoFocusNewTab();
+  const next = routedPane(pane, uid, entity, {newTab, auto: isAutoOpenNewTab(), focus});
+  globalSwitchCommandOperator.close();
+  if (next !== pane) commit(replacePane(state, next, pane.id));
+  else markPane(pane.id);
+  if (!native) holdFocus(pane.id);
+  restoreNativeRoute(pick, uid);
+}
+
+function holdFocus(paneId: string) {
+  focusHold = {paneId, until: performance.now() + FOCUS_HOLD_MS};
+}
+
+function endRestore() {
+  clearTimeout(restoring?.timer);
+  restoring = undefined;
+}
+
+function hashOf(url: string | null | undefined) {
+  const at = url ? url.indexOf("#") : -1;
+  return at < 0 ? "" : url.slice(at);
+}
+const DAILY_NOTES_HASH = /^#\/app\/[^/?]+\/?$/;
+
+// Return Roam's native window to the exact route it showed before the Search pick
+// (Daily Notes, All Pages or a page). Rewriting the URL is not enough: after a
+// `location.replace` the URL named the old route while Roam's window kept showing the
+// Search result. The return is a history traversal, as with the Back button (which
+// also keeps the result out of the native Back stack), or Roam's mainWindow API when
+// the previous entry is not the old route or the traversal does not take.
+function restoreNativeRoute(pick: SearchPick, redirected: string) {
+  endRestore();
+  // A pick of the page the native window shows left that window where it was.
+  if (keyOf(redirected) === keyOf(pick.route) || location.hash === pick.hash) return;
+  if (!pick.hash) {
+    // Replacing with a fragment-less URL would reload the app (Roam always has a route).
+    navigationVersion++;
+    openTarget(pick.route);
+    return;
+  }
+  const restore: Restore = {pick, key: keyOf(pick.route), hash: pick.hash, redirected: keyOf(redirected),
+    until: performance.now() + RESTORE_MS, sent: false, returned: false, attempts: 0, direct: false, acted: false};
+  restoring = restore;
+  // The route event can fire inside Roam's own pushState and its Search handler may
+  // still be running; return only after both finish.
+  scheduleReturn(restore, 0);
+}
+
+function scheduleReturn(restore: Restore, delay: number) {
+  clearTimeout(restore.timer);
+  restore.timer = setTimeout(() => {
+    restore.timer = undefined;
+    sendReturn(restore);
+  }, delay);
+}
+
+function sendReturn(restore: Restore) {
+  if (!alive || restoring !== restore) return;
+  if (location.hash === restore.hash && !restore.direct) { returned(restore); return; }
+  if (restore.attempts >= MAX_RETURNS) { endRestore(); return; }
+  restore.attempts++;
+  restore.sent = true;
+  restore.returned = false;
+  restore.until = performance.now() + RESTORE_MS;
+  const {pick} = restore;
+  if (!restore.acted && state.focusedPaneId === pick.paneId && pick.paneId !== state.nativePaneId) holdFocus(pick.paneId);
+  try {
+    if (!restore.direct && backReturns(restore)) history.back();
+    else void openNative(restore).catch(error => { if (restoring === restore) endRestore(); report(error); });
+  } catch (error) {
+    endRestore();
+    report(error);
+    return;
+  }
+  const tab = state.activeTab;
+  if (pick.scrollTop !== undefined) {
+    if (pick.route && tab?.blockUid === pick.route) restoreNative({top: pick.scrollTop}, tab, () => false);
+    else restoreNativeScroll(pick.scrollTop, restore.hash);
+  }
+  // A traversal that does not reach the old route (or no route event at all) falls
+  // back to opening it through Roam's API.
+  restore.timer = setTimeout(() => {
+    restore.timer = undefined;
+    if (!alive || restoring !== restore || restore.returned) return;
+    if (location.hash === restore.hash) { returned(restore); return; }
+    restore.direct = true;
+    sendReturn(restore);
+  }, RETURN_CHECK_MS);
+}
+
+function navigationApi(): {currentEntry?: any; entries?: () => any[]} | undefined {
+  return (window as Window & {navigation?: any}).navigation;
+}
+
+// Whether Back lands, within this document, on the very entry the native window showed
+// at the pick. Without the Navigation API that entry is unknown, so Back is not used.
+function backReturns({pick}: Restore) {
+  const navigation = navigationApi();
+  const current = navigation?.currentEntry;
+  if (!pick.entry || !current || !(current.index > 0) || typeof navigation.entries !== "function") return false;
+  const previous = navigation.entries()[current.index - 1];
+  return previous?.key === pick.entry && previous.sameDocument !== false &&
+    hashOf(previous.url) === pick.hash && hashOf(current.url) === location.hash;
+}
+
+async function openNative(restore: Restore) {
+  const {pick} = restore;
+  const main = window.roamAlphaAPI.ui.mainWindow;
+  if (pick.route) await main.openBlock({block: {uid: pick.route}});
+  else if (DAILY_NOTES_HASH.test(restore.hash)) await main.openDailyNotes();
+  // Other global routes (All Pages, Graph Overview) have no API; the URL is all there is.
+  else location.replace(location.href.split("#")[0] + restore.hash);
+}
+
+// The URL is back on the old route. Confirm Roam's window followed it; if Roam still
+// reports the Search result there, open the old route through its API.
+function returned(restore: Restore) {
+  restore.returned = true;
+  clearTimeout(restore.timer);
+  restore.timer = setTimeout(() => {
+    restore.timer = undefined;
+    if (!alive || restoring !== restore || !restore.returned) return;
+    void Promise.resolve(window.roamAlphaAPI.ui.mainWindow.getOpenPageOrBlockUid?.()).then(shown => {
+      if (!alive || restoring !== restore || !restore.returned || keyOf(routeUid) !== restore.key) return;
+      if (shown !== restore.redirected) return;
+      restore.direct = true;
+      sendReturn(restore);
+    }).catch(report);
+  }, VERIFY_MS);
 }
 
 async function adoptRoute(uid: string | undefined, options: {newTab: boolean; selectOnly: boolean}) {
@@ -579,7 +947,8 @@ async function adoptRoute(uid: string | undefined, options: {newTab: boolean; se
     const entity = await (window.roamAlphaAPI.data.async as any).pull(ROUTE_FIELDS, [":block/uid", uid]);
     if (!alive || version !== navigationVersion || state.nativePaneId !== id) return;
     const pane = paneById(state);
-    commit(replacePane(state, routedPane(pane, uid, entity, options.newTab, isAutoOpenNewTab(), options.selectOnly)));
+    commit(replacePane(state, routedPane(pane, uid, entity,
+      {newTab: options.newTab, auto: isAutoOpenNewTab(), selectOnly: options.selectOnly})));
   } catch (error) {
     if (alive && version === navigationVersion) report(error);
   }

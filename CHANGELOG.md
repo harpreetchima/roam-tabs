@@ -1,11 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Middle-click a link to open it in a new tab in the pane it was clicked in, in Roam's main window and in embedded panes, without browser autoscroll or a new browser tab.
+- `Ctrl/Cmd + Alt + click` a link to open it in a new split pane to the right of the clicked pane (falls back to a new tab in Stack Mode or a window too narrow for another pane).
+- **Auto-Focus New Tabs** setting and `Roam Tabs: Toggle Auto-Focus New Tabs` command. Turned off, `Ctrl/Cmd + click` and middle-click add the tab in the background without moving Roam's main window or the pane's view.
+- Mouse Back/Forward side buttons step the split pane under the pointer (or, outside the panes, the focused pane) through its own history; over Roam's native pane they keep the browser's Back/Forward.
+
+### Changed
+- Roam's main window and embedded panes resolve link targets with the same rules, now including tags and title-only page refs.
+- Pages and blocks opened from Roam's Search (including newly created pages) open in the currently active/focused split pane rather than always opening in the left native pane, and the Tab Switcher palette follows the focused pane.
+- Roam's page width settings (`small`, `medium`, `large`, `full`) and theme width rules now apply to all split panes, not just the native pane.
+
+### Fixed
+- Split-mode tab headers now share Roam's single topbar row alongside the left arrows and right icons (with automatic fallback to a second row only when an edge column is too narrow).
+- Opening a page from Search with an embedded pane focused no longer leaves Roam's native pane showing it too: the native window now steps back to its previous page, Daily Notes or All Pages (falling back to Roam's API when that does not take), instead of only rewriting the URL.
+
 ## 1.0.0
 
 Initial public release of **Roam Tabs for Roam Studio**, forked from [`dive2Pro/roam-tabs`](https://github.com/dive2Pro/roam-tabs).
 
 ### Added
-- Multi-column horizontal split panes (**Split Right**, resizable splitters, per-pane connected tab headers, cross-pane tab drag-and-drop, isolated embedded navigation, per-pane `‹`/`›` history, scroll/focus restoration, and native-pane promotion).
+- Multi-column horizontal split panes (**Split Right**, resizable splitters, per-pane connected tab headers sharing Roam's single topbar row, cross-pane tab drag-and-drop, isolated embedded navigation, per-pane `‹`/`›` history, scroll/focus restoration, and native-pane promotion).
 - Dedicated block tabs when `Ctrl/Cmd + clicking` on a block bullet, block ref, or zoom path.
 - Single-row `.rm-topbar` integration placing tabs inline between left navigation controls and right topbar icons.
 - Connected browser-tab styling adapting automatically to Roam Studio, Omarchy, and default Roam in light and dark modes (with `--roam-tabs-hairline` override support).

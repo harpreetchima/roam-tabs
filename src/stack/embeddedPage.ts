@@ -26,6 +26,8 @@ export function createEmbeddedPage(
   onMounted: () => void,
   owner = controllers,
   isGestureActive = () => false,
+  // The element that scrolls the view; split panes render inside a padded scroller.
+  scroller: HTMLElement = element,
 ): EmbeddedPage {
   let desired: EmbeddedView | null = null;
   let mounted: EmbeddedView | null = null;
@@ -75,7 +77,7 @@ export function createEmbeddedPage(
         const wasRestoring = restorationActive;
         stopRestoring();
         if (mounted) {
-          if (!wasRestoring) positions.set(key(mounted), { top: element.scrollTop, left: element.scrollLeft });
+          if (!wasRestoring) positions.set(key(mounted), { top: scroller.scrollTop, left: scroller.scrollLeft });
           await Promise.resolve(window.roamAlphaAPI.ui.components.unmountNode({ el: element }));
           mounted = null;
         }
@@ -110,17 +112,17 @@ export function createEmbeddedPage(
           clearTimeout(restoreTimer);
           mutationObserver?.disconnect();
           resizeObserver?.disconnect();
-          element.removeEventListener("pointerdown", cancelForInteraction, true);
-          element.removeEventListener("wheel", cancelForInteraction, true);
-          element.removeEventListener("keydown", cancelForInteraction, true);
+          scroller.removeEventListener("pointerdown", cancelForInteraction, true);
+          scroller.removeEventListener("wheel", cancelForInteraction, true);
+          scroller.removeEventListener("keydown", cancelForInteraction, true);
         };
         const restorePosition = () => {
           if (!stillRestoring) return;
           if (disposed || version !== revision || !element.isConnected) { stopRestoring(); return; }
-          element.scrollTop = position.top;
-          element.scrollLeft = position.left;
+          scroller.scrollTop = position.top;
+          scroller.scrollLeft = position.left;
           onMounted();
-          if (Math.abs(element.scrollTop - position.top) < 1 && Math.abs(element.scrollLeft - position.left) < 1) {
+          if (Math.abs(scroller.scrollTop - position.top) < 1 && Math.abs(scroller.scrollLeft - position.left) < 1) {
             stopRestoring();
           } else if (element.firstElementChild && observedChild !== element.firstElementChild) {
             observedChild = element.firstElementChild;
@@ -128,9 +130,9 @@ export function createEmbeddedPage(
             resizeObserver?.observe(observedChild);
           }
         };
-        element.addEventListener("pointerdown", cancelForInteraction, true);
-        element.addEventListener("wheel", cancelForInteraction, true);
-        element.addEventListener("keydown", cancelForInteraction, true);
+        scroller.addEventListener("pointerdown", cancelForInteraction, true);
+        scroller.addEventListener("wheel", cancelForInteraction, true);
+        scroller.addEventListener("keydown", cancelForInteraction, true);
         restoreFrame = requestAnimationFrame(() => {
           restoreFrame = 0;
           // Native rendering can commit after its API call resolves. Observe only

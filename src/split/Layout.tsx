@@ -1,11 +1,14 @@
 import React, { Fragment, useLayoutEffect, useRef } from "react";
 import ReactDOM from "react-dom/client";
 import { TabStrip } from "../extension";
-import { closePane, markPane, navigateEmbedded, paneHistory, paneIsFocused, setPaneWidths } from "../config";
+import { closePane, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
 import { activeTab, type Pane, type Workspace } from "./model";
 import { attachView, checkpointViews } from "./views";
 import { closeTabContextMenu } from "../contextMenu";
 import { isSplitResizing, setSplitResizing } from "./resizeState";
+import { trackPaneWidth } from "./widthSync";
+import { applyTopbar, paneTracks, scheduleTopbarSync, syncTopbar, unwatchTopbar, watchTopbar } from "./topbar";
+import { trackMouseHistory } from "./mouseHistory";
 
 const MIN_WIDTH = 240;
 const GUTTER = 6;
@@ -20,6 +23,7 @@ let state: Workspace;
 let visible = false;
 let cancelActiveDrag: (() => void) | undefined;
 let focusFrame = 0;
+let stopMouseHistory = () => {};
 
 export function splitVisible() { return visible; }
 
@@ -44,11 +48,26 @@ export function focusPaneElement(id: string) {
   focusFrame = requestAnimationFrame(focusReadyStrip);
 }
 
+// Roam's topbar search sits in .roam-main but in neither branch: opening or using it
+// keeps the focused pane, which is where its selection opens.
 function focusFromEvent(event: Event) {
   if (!visible || !(event.target instanceof Element)) return;
+  const fromFocus = event.type === "focusin";
   const pane = event.target.closest<HTMLElement>(".rt-pane, .rt-pane-header");
-  if (pane && host?.contains(pane)) markPane(pane.dataset.paneId);
-  else if (event.target.closest(".roam-body-main")) markPane(state.nativePaneId);
+  if (pane && host?.contains(pane)) markPane(pane.dataset.paneId, fromFocus);
+  else if (event.target.closest(".roam-body-main")) markPane(state.nativePaneId, fromFocus);
+}
+
+// Mouse Back/Forward follows the pane under the pointer: an embedded pane's body or
+// header steps that pane, Roam's own page body keeps the browser's native history, and
+// anywhere else (the topbar, the sidebars) follows the focused pane.
+function mouseHistoryTarget(event: MouseEvent) {
+  if (!visible) return;
+  const el = event.target instanceof Element ? event.target : null;
+  const pane = el?.closest<HTMLElement>(".rt-pane, .rt-pane-header");
+  if (pane && host?.contains(pane)) return paneHistoryTarget(pane.dataset.paneId);
+  if (el?.closest(".roam-body-main")) return;
+  return paneHistoryTarget();
 }
 
 function columns(ratios: number[]) {
@@ -61,18 +80,24 @@ function pixelColumns(widths: number[]) {
 
 function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visible: boolean}) {
   const ref = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const leaf = useRef<HTMLDivElement>(null);
   const view = useRef<ReturnType<typeof attachView>>();
+  useLayoutEffect(() => trackPaneWidth(ref.current, scroller.current, leaf.current), []);
   useLayoutEffect(() => {
-    const controller = attachView(pane.id, ref.current, leaf.current, () => paneIsFocused(pane.id),
-      (uid, newTab) => navigateEmbedded(pane.id, uid, newTab));
+    const controller = attachView(pane.id, ref.current, scroller.current, leaf.current, () => paneIsFocused(pane.id),
+      (uid, how) => navigateEmbedded(pane.id, uid, how));
     view.current = controller;
     return () => { view.current = undefined; void controller.dispose(); };
   }, [pane.id]);
   const tab = activeTab(pane);
   useLayoutEffect(() => { view.current?.show(visible ? tab : undefined); }, [visible, tab]);
+  // Same wrapper > article structure as Roam's native pane, so its page width rules
+  // (mirrored `rm-spacing--*` classes, see widthSync) apply to this pane's own width.
   return <section className="rt-pane" data-pane-id={pane.id} style={{gridColumn: column}} ref={ref}
-    aria-label={tab?.title || "Pane"}><div className="roam-article" ref={leaf} /></section>;
+    aria-label={tab?.title || "Pane"}>
+    <div className="rm-article-wrapper rt-pane-scroll" ref={scroller}><div className="roam-article" ref={leaf} /></div>
+  </section>;
 }
 
 type DragState = {
@@ -125,8 +150,10 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
     next[index + 1] -= bounded;
     return next;
   }
+  // Column widths, not header widths: the edge headers are inset from their columns
+  // to clear Roam's topbar controls.
   function sizes() {
-    return Array.from(host.querySelectorAll(".rt-pane-header"), h => h.getBoundingClientRect().width);
+    return main ? paneTracks(main, panes.length) : [];
   }
   function activateDrag(current: DragState) {
     if (!main || !visible) return false;
@@ -230,18 +257,34 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
     onDoubleClick={() => setPaneWidths(ids, panes.map(() => 1))}
     onKeyDown={e => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      e.preventDefault(); setPaneWidths(ids, adjust(sizes(), e.key === "ArrowLeft" ? -24 : 24));
+      e.preventDefault();
+      const widths = sizes();
+      if (widths.length === panes.length) setPaneWidths(ids, adjust(widths, e.key === "ArrowLeft" ? -24 : 24));
     }} />;
 }
 
 function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
+  const paneSignature = workspace.panes.map(p => p.id).join("|");
+  // Synchronously re-check row mode when panes are added, closed, or reordered so
+  // headers never flash in the wrong row for a frame.
+  useLayoutEffect(() => {
+    syncTopbar();
+  }, [paneSignature]);
+  // New or reordered edge headers take the current topbar insets before they paint;
+  // the frame after re-checks them against the new column widths.
+  useLayoutEffect(() => {
+    applyTopbar();
+    scheduleTopbarSync();
+  });
+  const last = workspace.panes.length - 1;
   return <>
     <div className="rt-resize-shield" ref={bindShield} />
     {workspace.panes.map((pane, i) => {
       const native = pane.id === workspace.nativePaneId;
       const col = 2 * i + 1;
       return <Fragment key={pane.id}>
-        <header data-pane-id={pane.id} className="rt-pane-header roam-tabs" tabIndex={-1}
+        <header data-pane-id={pane.id} tabIndex={-1}
+          className={["rt-pane-header roam-tabs", i === 0 && "rt-pane-header-first", i === last && "rt-pane-header-last"].filter(Boolean).join(" ")}
           data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Pane ${i + 1}`}>
           {!native && <div className="rt-history">
             <button aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)}>‹</button>
@@ -251,16 +294,21 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
           <button aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}>×</button>
         </header>
         {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
-        {i < workspace.panes.length - 1 && <Splitter panes={workspace.panes} index={i} />}
+        {i < last && <Splitter panes={workspace.panes} index={i} />}
       </Fragment>;
     })}
   </>;
 }
 
+/** Whether `count` columns fit side by side; also answers before a first split. */
+export function panesFit(count: number) {
+  const area = main || document.querySelector<HTMLElement>(".roam-main");
+  const minimum = count * MIN_WIDTH + (count - 1) * GUTTER;
+  return !!area && window.innerWidth >= 640 && area.clientWidth >= minimum;
+}
+
 function isWide() {
-  if (!main || !state) return false;
-  const minimum = state.panes.length * MIN_WIDTH + (state.panes.length - 1) * GUTTER;
-  return window.innerWidth >= 640 && main.clientWidth >= minimum;
+  return !!main && !!state && panesFit(state.panes.length);
 }
 
 function syncWidth() {
@@ -270,6 +318,7 @@ function syncWidth() {
 
 function paint() {
   if (!root || !main) return;
+  const wasVisible = visible;
   const wide = isWide();
   if (wide !== visible) closeTabContextMenu("horizontal");
   if (!wide) cancelActiveDrag?.();
@@ -287,6 +336,8 @@ function paint() {
     main.style.removeProperty("--rt-native-col");
     if (state.focusedPaneId !== state.nativePaneId) markPane(state.nativePaneId);
   }
+  // Place the headers beside Roam's topbar controls before the split's first frame.
+  if (wide !== wasVisible) syncTopbar();
   root.render(<Layout workspace={state} wide={wide} />);
 }
 
@@ -298,6 +349,9 @@ export function disposeSplit() {
   cancelAnimationFrame(focusFrame);
   focusFrame = 0;
   observer?.disconnect(); observer = null;
+  stopMouseHistory();
+  stopMouseHistory = () => {};
+  unwatchTopbar();
   window.removeEventListener("resize", syncWidth);
   main?.removeEventListener("pointerdown", focusFromEvent, true);
   main?.removeEventListener("focusin", focusFromEvent, true);
@@ -324,11 +378,13 @@ export function renderSplit(mode: string, next: Workspace) {
     host.className = "rt-split-root";
     main.append(host);
     root = ReactDOM.createRoot(host);
+    watchTopbar(main, host);
     observer = new ResizeObserver(syncWidth);
     observer.observe(main);
     window.addEventListener("resize", syncWidth);
     main.addEventListener("pointerdown", focusFromEvent, true);
     main.addEventListener("focusin", focusFromEvent, true);
+    stopMouseHistory = trackMouseHistory(mouseHistoryTarget, paneHistory);
   }
   state = next;
   paint();
