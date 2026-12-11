@@ -1,4 +1,5 @@
 import { attachLinkRouter, isPageUid, ZOOM_PATH_SELECTOR, type LinkOpen } from "../links";
+import { isNewTabSearchRow } from "../split/search";
 import { isAutoFocusNewTab } from "../config";
 
 // Roam surfaces that navigate on (Ctrl/Cmd+)press. A modified press anywhere else
@@ -133,7 +134,8 @@ export function initNavigationTracking(
     focusNewTabs: isAutoFocusNewTab,
     // Plain clicks in the main view stay with Roam's router; left-sidebar page links
     // are also routed here so they open in the focused split pane without flashing left.
-    accepts: (item, how) => (how !== "current" || !!item.closest(".roam-sidebar-container")) && !item.closest(NON_NAVIGATION_SELECTOR),
+    accepts: (item, how) => (how !== "current" || !!item.closest(".roam-sidebar-container")) &&
+      !item.closest(NON_NAVIGATION_SELECTOR) && !isNewTabSearchRow(item),
     zoomedUid: path => {
       // Only the zoomed block's own breadcrumb, the first in the main view, maps
       // onto the route; a page route's breadcrumbs belong to its references.

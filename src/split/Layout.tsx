@@ -1,4 +1,5 @@
 import React, { Fragment, useLayoutEffect, useRef } from "react";
+import { Icon } from "@blueprintjs/core";
 import ReactDOM from "react-dom/client";
 import { TabStrip } from "../extension";
 import { closePane, isAutoFocusNewTab, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
@@ -220,7 +221,8 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
     } : undefined);
     if (next) setPaneWidths(ids, next);
   }
-  return <div className="rt-splitter" role="separator" aria-label={`Resize panes ${index + 1} and ${index + 2}`}
+  return <div className="rt-splitter" data-after-pane-id={panes[index].id}
+    role="separator" aria-label={`Resize panes ${index + 1} and ${index + 2}`}
     aria-orientation="vertical" aria-valuenow={Math.round(100 * panes[index].fr / (panes[index].fr + panes[index + 1].fr))}
     tabIndex={0} style={{gridColumn: 2 * index + 2}}
     onPointerDown={e => {
@@ -293,11 +295,13 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
           className={["rt-pane-header roam-tabs", i === 0 && "rt-pane-header-first", i === last && "rt-pane-header-last"].filter(Boolean).join(" ")}
           data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Pane ${i + 1}`}>
           {!native && <div className="rt-history">
-            <button aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)}>‹</button>
-            <button aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)}>›</button>
+            <button type="button" className="rm-topbar__arrow-button bp3-button bp3-minimal bp3-icon-arrow-left pointer bp3-small"
+              aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)} />
+            <button type="button" className="rm-topbar__arrow-button bp3-button bp3-minimal bp3-icon-arrow-right pointer bp3-small"
+              aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)} />
           </div>}
           <TabStrip tabs={pane.tabs} currentTab={activeTab(pane)} paneId={pane.id} />
-          <button aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}>×</button>
+          <button type="button" className="rt-pane-close bp3-button bp3-minimal bp3-small" aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}><Icon icon="small-cross" /></button>
         </header>
         {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
         {i < last && <Splitter panes={workspace.panes} index={i} />}
@@ -336,13 +340,8 @@ function paint() {
   main.classList.toggle("rt-split", wide);
   if (wide) {
     if (!isSplitResizing()) main.style.gridTemplateColumns = columns(state.panes.map(p => p.fr));
-    const nativeCol = String(2 * state.panes.findIndex(p => p.id === state.nativePaneId) + 1);
-    if (main.style.getPropertyValue("--rt-native-col") !== nativeCol) {
-      main.style.setProperty("--rt-native-col", nativeCol);
-    }
   } else {
     main.style.gridTemplateColumns = "";
-    main.style.removeProperty("--rt-native-col");
     if (state.focusedPaneId !== state.nativePaneId) markPane(state.nativePaneId);
   }
   // Place the headers beside Roam's topbar controls before the split's first frame.
@@ -367,7 +366,6 @@ export function disposeSplit() {
   main?.removeEventListener("focusin", focusFromEvent, true);
   main?.classList.remove("rt-split");
   if (main) main.style.gridTemplateColumns = "";
-  main?.style.removeProperty("--rt-native-col");
   if (host) closeTabContextMenu();
   root?.unmount(); root = null;
   host?.remove(); host = null;
