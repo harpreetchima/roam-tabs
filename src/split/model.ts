@@ -126,7 +126,10 @@ export function stepHistory(pane: Pane, delta: number): Pane {
   const target = pane.history[historyIndex];
   if (!target) return pane;
   const {isBlock, ...saved} = target;
-  const existing = pane.tabs.find(t => t.uid === saved.uid);
+  // As for a route: the tab already showing it, else the active tab within its page.
+  const active = activeTab(pane);
+  const existing = pane.tabs.find(t => t.uid === saved.uid) ||
+    (active && (active.pageUid || active.uid) === (saved.pageUid || saved.uid) ? active : undefined);
   const next = {...saved, pin: existing?.pin || false};
   const tabs = selectRouteTabs(pane, next, existing, false);
   return {...pane, tabs, activeUid: next.uid, historyIndex};
@@ -155,19 +158,21 @@ function routeTarget(uid: string, entity: any) {
   const pageUid = page?.[":block/uid"];
   const title = page?.[":node/title"];
   if (!pageUid || typeof title !== "string") return;
-  return {uid, isPage, pageUid: pageUid as string, title, text: entity[":block/string"]};
+  // Every tab is labeled by what it shows, whether it was opened as a page or a block tab.
+  return {uid, isPage, pageUid: pageUid as string, label: routeLabel(entity[":block/string"], title)};
 }
 
-function freshTab(target: NonNullable<ReturnType<typeof routeTarget>>, dedicated: boolean): Tab {
-  const {uid, pageUid, title, text} = target;
-  return {uid: dedicated ? uid : pageUid, blockUid: uid, pageUid: dedicated ? pageUid : undefined,
-    title: dedicated ? blockTabTitle(text, title) : title, pin: false};
+// A tab is whatever it shows: its uid is the page or block on screen, so a pane never
+// holds two tabs showing the same thing, and a tab turns from a page tab into a block
+// tab (and back) as it zooms.
+function freshTab({uid, isPage, pageUid, label}: NonNullable<ReturnType<typeof routeTarget>>): Tab {
+  return {uid, blockUid: uid, pageUid: isPage ? undefined : pageUid, title: label, pin: false};
 }
 
-/** The tab an explicit open creates for a route: blocks get a dedicated block tab. */
+/** The tab an explicit open creates for a route. */
 export function routeTab(uid: string, entity: any): Tab | undefined {
   const target = routeTarget(uid, entity);
-  return target && freshTab(target, !target.isPage);
+  return target && freshTab(target);
 }
 
 export function routedPane(pane: Pane, uid: string, entity: any,
@@ -181,14 +186,25 @@ export function routedPane(pane: Pane, uid: string, entity: any,
   const dedicated = newTab && !target.isPage;
   const samePage = active && (active.pageUid || active.uid) === target.pageUid;
   const existing = exact || (!dedicated && ((!newTab && samePage && active) || pageTab)) || undefined;
-  if (!focus) return existing ? pane : {...pane, tabs: [...pane.tabs, freshTab(target, dedicated)]};
-  const next: Tab = existing
-    ? {...existing, blockUid: uid, title: existing.pageUid ? existing.title : target.title}
-    : freshTab(target, dedicated);
+  if (!focus) return existing ? pane : {...pane, tabs: [...pane.tabs, freshTab(target)]};
+  const next: Tab = existing ? {...existing, ...freshTab(target), pin: existing.pin} : freshTab(target);
   return remember({...pane, tabs: selectRouteTabs(pane, next, existing, newTab), activeUid: next.uid});
 }
 
-function blockTabTitle(text: unknown, pageTitle: string): string {
+/** The pane with each tab's label read again from what it shows (after an edit or a rename). */
+export function relabel(pane: Pane, pull: (uid: string) => any): Pane {
+  let changed = false;
+  const tabs = pane.tabs.map(tab => {
+    const label = routeTarget(tab.blockUid, pull(tab.blockUid))?.label;
+    if (!label || label === tab.title) return tab;
+    changed = true;
+    return {...tab, title: label};
+  });
+  return changed ? {...pane, tabs} : pane;
+}
+
+/** A zoomed block's text with Roam markup reduced; the page title for a page or an empty block. */
+function routeLabel(text: unknown, pageTitle: string): string {
   const plain = typeof text === "string"
     ? text.replace(/\{\{\[\[(\w+)\]\]\}\}/g, "$1").replace(/\[\[|\]\]|\(\(|\)\)|\*\*|__|\^\^|~~/g, "").replace(/\s+/g, " ").trim()
     : "";

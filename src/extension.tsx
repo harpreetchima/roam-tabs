@@ -245,7 +245,16 @@ function openInSidebar(uid: string) {
 
 type DropIndicator = { target?: string; placement: Placement; caret?: { uid: string; edge: Placement } };
 
+// A tab refers to what it shows: a block when it has a pageUid, else a page.
+function tabReference(tab: Tab) {
+  if (tab.pageUid) return { label: "Copy Block Reference", text: `((${tab.uid}))` };
+  // Read the live title: a saved label can predate a rename.
+  const title = window.roamAlphaAPI.data.pull("[:node/title]", [":block/uid", tab.uid])?.[":node/title"];
+  return { label: "Copy Page Reference", text: `[[${typeof title === "string" ? title : tab.title}]]` };
+}
+
 function TabContextMenu({ tab, count, paneId }: { tab: Tab; count: number; paneId: string }) {
+  const reference = tabReference(tab);
   return (
     <Menu>
       <MenuItem text="Split Right" onClick={() => splitRight(paneId, tab.uid)} />
@@ -255,7 +264,7 @@ function TabContextMenu({ tab, count, paneId }: { tab: Tab; count: number; paneI
       {/* Resolved from the UID when chosen, never from a captured position. */}
       <MenuItem text="Close to the Right" onClick={() => removeTabsToTheRightOf(tab.uid, paneId)} disabled={!hasTabsToTheRightOf(tab.uid, paneId)} />
       <MenuDivider />
-      <MenuItem text="Copy Page Reference" onClick={() => copyToClipboard(`[[${tab.title}]]`)} />
+      <MenuItem text={reference.label} onClick={() => copyToClipboard(reference.text)} />
       <MenuItem text="Open in Sidebar" onClick={() => openInSidebar(tab.uid)} />
       <MenuDivider />
       <MenuItem text={tab.pin ? "Unpin" : "Pin"} onClick={() => toggleTabPin(tab.uid, paneId)} />

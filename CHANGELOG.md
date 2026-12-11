@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.1
+
+### Fixed
+
+- A tab follows what it shows. Zooming into another block, or clicking a breadcrumb back up to the page, updates the tab's title, so a tab turns from a page tab into a block tab and back as you navigate.
+- Tab titles refresh after you finish editing a block, so a block tab's title keeps up with the block's text.
+- Opening a page or block that another tab already shows switches to that tab, based on what each tab shows now rather than what it was first opened on.
+- On a tab showing a block, the tab menu offers **Copy Block Reference** and copies a block reference. **Copy Page Reference** on a page tab uses the page's current title, even after a rename.
+- **Open in Sidebar** and `Shift + click` on a tab open what the tab currently shows, not the block it was first opened on.
+
 ## 0.10.0
 
 First release of **Tabs and Panels**, forked from [Roam Tabs](https://github.com/dawushi97/roam-tabs). These notes compare it with the Roam Tabs version currently in Roam Depot.

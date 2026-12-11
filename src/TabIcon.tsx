@@ -9,8 +9,7 @@ export type TabIconDescriptor = (
 ) & { color?: React.CSSProperties["color"] };
 
 export type TabIconContext = {
-  /** isBlock classifies uid, the tab's entity. blockUid is the currently
-   * displayed route, which may be a zoomed block even in a page tab. */
+  /** uid (equal to blockUid) is the page or block the tab shows; isBlock says which. */
   tab: Readonly<Pick<Tab, "uid" | "blockUid" | "pageUid" | "title"> & { isBlock: boolean }>;
   active: boolean;
   paneId: string;
