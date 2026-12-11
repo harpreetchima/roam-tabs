@@ -1,7 +1,7 @@
 {
   "name": "roam-tabs-for-roam-studio",
   "version": "1.0.0",
-  "description": "Single-row topbar browser tabs and stack mode for Roam Research, styled for Roam Studio and dark/light themes with offscreen stack suspension.",
+  "description": "Browser-style topbar tabs and split panes for Roam Research, styled for Roam Studio and light and dark themes.",
   "author": "Harpreet Chima",
   "repository": {
     "type": "git",

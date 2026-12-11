@@ -4,7 +4,6 @@ import "./style.less";
 import { Icon, MenuItem, Menu, MenuDivider } from "@blueprintjs/core";
 import { copyToClipboard } from "./helper";
 import {
-  isStackMode,
   removeTab,
   removeOtherTabs,
   removeTabsToTheRightOf,
@@ -96,10 +95,6 @@ function unwatchTheme() {
   themeFrame = 0;
 }
 
-function closeOwnedContextMenu() {
-  closeTabContextMenu("horizontal");
-}
-
 // The strip lives inside Roam's topbar, between the left controls and the right
 // icons. Roam renders the topbar with React, so we only add one sibling node and
 // never touch its own children. If Roam remounts the topbar, the observer moves the
@@ -145,7 +140,7 @@ function unwatchTopbar() {
 
 export function disposeHorizontalApp() {
   activeTabDrag = undefined;
-  closeOwnedContextMenu();
+  closeTabContextMenu();
   unwatchTheme();
   unwatchTopbar();
   try {
@@ -158,10 +153,6 @@ export function disposeHorizontalApp() {
 }
 
 export function renderHorizontalApp(tabs: Tab[], currentTab: Tab | undefined, paneId: string) {
-  if (isStackMode()) {
-    disposeHorizontalApp();
-    return;
-  }
   if (!el) {
     el = document.createElement("div");
     el.className = "roam-tabs";
@@ -205,7 +196,7 @@ function TabContextMenu({ tab, count, paneId }: { tab: Tab; count: number; paneI
 }
 
 function openTabMenu(paneId: string, tab: Tab, count: number, left: number, top: number) {
-  showTabContextMenu("horizontal", JSON.stringify([paneId, tab.uid]), <TabContextMenu paneId={paneId} tab={tab} count={count} />, { left, top });
+  showTabContextMenu(JSON.stringify([paneId, tab.uid]), <TabContextMenu paneId={paneId} tab={tab} count={count} />, { left, top });
 }
 
 export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
@@ -396,7 +387,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
             draggable
             onFocus={(event) => { if (event.target === event.currentTarget) setFocusUid(tab.uid); }}
             onClick={(event) => {
-              closeOwnedContextMenu();
+              closeTabContextMenu();
               if (event.shiftKey) openInSidebar(tab.uid);
               else focusTab(tab.uid, {paneId});
             }}

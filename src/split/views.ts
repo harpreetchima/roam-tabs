@@ -1,4 +1,4 @@
-import { createEmbeddedPage, type EmbeddedPage } from "../stack/embeddedPage";
+import { createEmbeddedPage, type EmbeddedPage } from "./embeddedPage";
 import type { Tab } from "../type";
 import { attachPaneRouter } from "./router";
 import type { LinkOpen } from "../links";

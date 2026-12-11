@@ -320,7 +320,7 @@ function paint() {
   if (!root || !main) return;
   const wasVisible = visible;
   const wide = isWide();
-  if (wide !== visible) closeTabContextMenu("horizontal");
+  if (wide !== visible) closeTabContextMenu();
   if (!wide) cancelActiveDrag?.();
   if (visible && !wide) checkpointViews();
   visible = wide;
@@ -358,16 +358,16 @@ export function disposeSplit() {
   main?.classList.remove("rt-split");
   if (main) main.style.gridTemplateColumns = "";
   main?.style.removeProperty("--rt-native-col");
-  if (host) closeTabContextMenu("horizontal");
+  if (host) closeTabContextMenu();
   root?.unmount(); root = null;
   host?.remove(); host = null;
   shield = null;
   main = null;
 }
 
-export function renderSplit(mode: string, next: Workspace) {
+export function renderSplit(next: Workspace) {
   const parent = document.querySelector<HTMLElement>(".roam-main");
-  if (mode !== "horizontal" || next.panes.length < 2 || !parent) {
+  if (next.panes.length < 2 || !parent) {
     if (host) disposeSplit();
     return;
   }
