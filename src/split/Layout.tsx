@@ -71,11 +71,14 @@ function mouseHistoryTarget(event: MouseEvent) {
 }
 
 function columns(ratios: number[]) {
-  return ratios.map(fr => `minmax(${MIN_WIDTH}px, ${fr}fr)`).join(` ${GUTTER}px `);
-}
-
-function pixelColumns(widths: number[]) {
-  return widths.map(w => `${w}px`).join(` ${GUTTER}px `);
+  // Closing a pane can leave weights totaling less than 1. Give the largest
+  // track 1fr so the grid fills even when smaller panes hit their minimum.
+  const largest = Math.max(...ratios);
+  const tracks = ratios.map(weight => {
+    const fr = largest > 0 ? weight / largest : 1;
+    return `minmax(${MIN_WIDTH}px, ${fr}fr)`;
+  });
+  return tracks.join(` ${GUTTER}px `);
 }
 
 function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visible: boolean}) {
@@ -192,9 +195,9 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
       active.appliedDelta = active.pendingDelta;
       active.commitNow = now;
       active.el.style.transform = "";
-      // Direct pixel gridTemplateColumns avoids inherited custom-property style cascades
-      // and keeps untouched panes at bit-identical widths during live resize.
-      main.style.gridTemplateColumns = pixelColumns(adjust(active.widths, active.appliedDelta));
+      // Use the measured widths as weights so the tracks still fill if a sidebar
+      // or the viewport changes size while the pointer is held.
+      main.style.gridTemplateColumns = columns(adjust(active.widths, active.appliedDelta));
       scheduleFrame();
     });
   }

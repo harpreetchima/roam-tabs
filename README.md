@@ -32,7 +32,7 @@ Browser-style tabs and split panes for Roam Research, integrated directly into R
 
 View multiple pages side-by-side with independent tab strips, inspired by Obsidian. Each pane's tabs sit in Roam's topbar row above that pane, between Roam's left and right controls, just like the single strip:
 
-- **Split a Pane:** Right-click any tab → **Split Right**, run `Roam Tabs: Split Right` from the Command Palette, or `Ctrl/Cmd + Alt + click` a link.
+- **Split a Pane:** Right-click any tab → **Split Right**, run `Roam Tabs: Split Right` from the Command Palette, or `Ctrl/Cmd + Alt + click` a link. Evenly sized panes share the available width equally when a new pane opens. After you resize panes to different widths, splitting divides the selected pane and keeps its neighbors’ proportions as space permits.
 - **Native + Embedded Hybrid:** The primary pane stays Roam's native view (so Daily Notes, Graph Overview, All Pages, and Roam Depot stay live beside your other panes), while secondary panes render live editable Roam pages/blocks with isolated link clicks, `Ctrl/Cmd + click` and middle-click new tabs, `Ctrl/Cmd + O`, and per-pane `‹`/`›` history buttons. Your mouse's Back/Forward side buttons step the pane under the pointer (outside the panes, the focused one); over the native pane they work as browser Back/Forward.
 - **Search Opens in the Active Pane:** Pages and blocks chosen from Roam's Search (click or `Enter`; `Ctrl/Cmd` or Auto Mode for a new tab), including newly created pages, open in the focused pane. The native pane keeps its page or Daily Notes.
 - **Synced Page Widths:** Roam's page width setting (`small`, `medium`, `large`, `full`) and theme width rules apply uniformly across all split panes, centered to each pane's own width.

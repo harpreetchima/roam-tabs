@@ -87,8 +87,12 @@ export function replacePane(state: Workspace, pane: Pane, focus = state.focusedP
 
 export function splitPane(state: Workspace, source: Pane, tab: Tab): Workspace {
   const id = crypto.randomUUID();
-  const next = remember({id, tabs: [{...tab}], activeUid: tab.uid, fr: source.fr / 2, history: [], historyIndex: -1});
-  const panes = state.panes.flatMap(p => p.id === source.id ? [{...source, fr: next.fr}, next] : [p]);
+  // An equal row gains another equal share. In a custom layout only the
+  // source pane yields space, so its neighbors keep their proportions.
+  const even = state.panes.every(p => p.fr === source.fr);
+  const fr = even ? source.fr : source.fr / 2;
+  const next = remember({id, tabs: [{...tab}], activeUid: tab.uid, fr, history: [], historyIndex: -1});
+  const panes = state.panes.flatMap(p => p.id === source.id ? [{...source, fr}, next] : [p]);
   return mirror(panes, state.nativePaneId, id);
 }
 

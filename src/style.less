@@ -285,7 +285,10 @@
   // every drag frame and pins the splitter/panes behind the cursor until you stop.
   transition: none !important;
 
-  > .rm-files-dropzone { grid-row: 1; grid-column: 1 / -1; }
+  > .rm-files-dropzone, > .rm-topbar, > :has(> .rm-topbar) {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
   .rm-topbar > .roam-tabs { display: none; }
   .rm-topbar:has(> .roam-tabs) > .rm-topbar__left-spacer { flex: 1 1 auto; }
   > .roam-body-main {
