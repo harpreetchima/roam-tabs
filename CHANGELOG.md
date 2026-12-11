@@ -7,13 +7,16 @@
 - `Ctrl/Cmd + Alt + click` a link to open it in a new split pane to the right of the clicked pane (falls back to a new tab in Stack Mode or a window too narrow for another pane).
 - **Auto-Focus New Tabs** setting and `Roam Tabs: Toggle Auto-Focus New Tabs` command. Turned off, `Ctrl/Cmd + click` and middle-click add the tab in the background without moving Roam's main window or the pane's view.
 - Mouse Back/Forward side buttons step the split pane under the pointer (or, outside the panes, the focused pane) through its own history; over Roam's native pane they keep the browser's Back/Forward.
+- Opening a tab grows it into the strip and closing one collapses it, with the track and the `+` following. Skipped when the system asks for reduced motion.
 
 ### Changed
+- Tabs are now pills in a rounded track centered on the topbar's midline, level with Find or Create and the icon buttons, replacing the file tabs attached to the bar's bottom line. The selected tab is a raised pill in the page color and the `+` sits beside the track. Split headers that drop to their own row become one band in the track color. Override `--roam-tabs-track` to tint the track; `--roam-tabs-hairline` now only sets the line under the bar.
 - Roam's main window and embedded panes resolve link targets with the same rules, now including tags and title-only page refs.
 - Pages and blocks opened from Roam's Search (including newly created pages) open in the currently active/focused split pane rather than always opening in the left native pane, and the Tab Switcher palette follows the focused pane.
 - Roam's page width settings (`small`, `medium`, `large`, `full`) and theme width rules now apply to all split panes, not just the native pane.
 
 ### Fixed
+- The active tab stays in view when the strip narrows, for example when Find or Create widens on focus or a sidebar opens.
 - Split-mode tab headers now share Roam's single topbar row alongside the left arrows and right icons (with automatic fallback to a second row only when an edge column is too narrow).
 - Opening a page from Search with an embedded pane focused no longer leaves Roam's native pane showing it too: the native window now steps back to its previous page, Daily Notes or All Pages (falling back to Roam's API when that does not take), instead of only rewriting the URL.
 

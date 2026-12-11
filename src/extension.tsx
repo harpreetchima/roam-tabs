@@ -21,6 +21,7 @@ import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
 import { insertionCaret, resolveTabInsert, resolveTabMove, type Placement } from "./tabOrder";
 import { isSplitResizing, onSplitResizeEnd } from "./split/resizeState";
 import { activeTabDrag, endTabDrag, registerStripDropHandler, startTabDrag } from "./split/edgeDrop";
+import { closeTab, openTab } from "./tabMotion";
 
 let root: ReactDOM.Root | null = null;
 let el: HTMLElement | null = null;
@@ -28,8 +29,8 @@ let themeObserver: MutationObserver | null = null;
 let themeQuery: MediaQueryList | null = null;
 let themeFrame = 0;
 
-// The strip borrows Roam's own surfaces so it reads as part of the topbar and the
-// active tab merges into the page. Themes (RoamStudio included) resolve these through
+// The strip borrows Roam's own surfaces so its track reads as part of the topbar and
+// the active tab takes the page's color. Themes (RoamStudio included) resolve these through
 // light-dark() and theme-specific rules, so the used colors are read back from the DOM.
 // CSS fallbacks in style.less apply whenever a value cannot be read.
 function surfaceColor(element: Element | null): string | undefined {
@@ -38,7 +39,7 @@ function surfaceColor(element: Element | null): string | undefined {
     const alpha = Number(color.match(/(?:^rgba\(.*,|\/)\s*([\d.]+)\)$/)?.[1] ?? 1);
     if (color === "transparent" || alpha === 0) continue;
     if (alpha < 1) {
-      // Reuse the composite color so a translucent canvas cannot reveal the tab baseline.
+      // Reuse the composite color so a translucent canvas cannot show the track through the active tab.
       const backing = surfaceColor(current.parentElement) ?? "Canvas";
       return `color-mix(in srgb, rgb(from ${color} r g b / 1) ${alpha * 100}%, ${backing})`;
     }
@@ -331,7 +332,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
   };
 
   // Keep the active tab visible when the strip overflows, without scrolling the page.
-  useEffect(() => {
+  const revealActive = () => {
     const strip = container.current;
     const active = strip?.querySelector<HTMLElement>(".roam-tab-active");
     if (strip && active) {
@@ -343,23 +344,65 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
       }
     }
     updateOverflow();
-  }, [activeUid, tabs.length]);
+  };
+
+  useEffect(revealActive, [activeUid, tabs.length]);
+
+  // Open/close motion. Tab nodes are compared with the previous commit's: one new node
+  // in the same pane is an opened tab, and vanished nodes with nothing new are closed
+  // tabs. A tab whose page changed swaps its node (new key) and a strip bound to
+  // another pane swaps them all; neither is an open or a close, so neither moves.
+  const settled = useRef<{ paneId: string; nodes: HTMLElement[] }>();
+  const motions = useRef(new Set<Animation>());
+
+  useLayoutEffect(() => {
+    const strip = container.current;
+    if (!strip) return;
+    const nodes = Array.from(strip.querySelectorAll<HTMLElement>(":scope > [data-tab-uid]"));
+    const before = settled.current;
+    settled.current = { paneId, nodes };
+    if (!before || before.paneId !== paneId) return;
+    const opened = nodes.filter((node) => !before.nodes.includes(node));
+    const closed = before.nodes.filter((node) => !nodes.includes(node));
+    const run = (motion: Animation | undefined) => {
+      if (!motion) return;
+      motions.current.add(motion);
+      const forget = () => { motions.current.delete(motion); };
+      motion.finished.then(forget, forget);
+    };
+    if (opened.length === 1 && !closed.length) {
+      run(openTab(opened[0], revealActive));
+    } else if (closed.length && !opened.length) {
+      for (const node of closed) {
+        const next = before.nodes.slice(before.nodes.indexOf(node) + 1).find((later) => nodes.includes(later));
+        run(closeTab(node, strip, next ?? null, updateOverflow));
+      }
+    }
+  }, [tabs, paneId]);
+
+  // Collapsing copies leave with the strip itself; this stops the per-frame follow.
+  useLayoutEffect(() => () => {
+    motions.current.forEach((motion) => motion.cancel());
+    motions.current.clear();
+  }, []);
 
   useEffect(() => {
     const strip = container.current;
     if (!strip) return;
     let deferredOverflow = false;
+    // A strip that narrows (Find or Create growing on focus, a sidebar opening) is cut
+    // from its end, so bring the active tab back into what is left of it.
     const onResize = () => {
       if (isSplitResizing()) {
         deferredOverflow = true;
         return;
       }
-      updateOverflow();
+      revealActive();
     };
     const unsubscribeResizeEnd = onSplitResizeEnd(() => {
       if (!deferredOverflow) return;
       deferredOverflow = false;
-      updateOverflow();
+      revealActive();
     });
     const observer = new ResizeObserver(onResize);
     observer.observe(strip);

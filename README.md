@@ -8,8 +8,8 @@ Browser-style tabs and split panes for Roam Research, integrated directly into R
 
 - **Single-Row Topbar Integration:** Tabs sit inline inside Roam's topbar between the left navigation controls (`← →` / sidebar toggle) and the right-side icons — no second toolbar row eating vertical space.
 - **New tab (+)** opens Roam’s Find or Create in the chosen pane. Select a page or block to focus its tab there. This also works with Auto Mode and Auto-Focus New Tabs turned off.
-- **File Tabs:** Each tab has rounded top corners and a thin border. Inactive tabs have a muted fill and sit above the topbar’s bottom line. The active tab opens into the page canvas.
-- **Automatic Theme Adaptation:** Reads live topbar and page surfaces alongside Roam Studio CSS variables and inherits your graph's typography, updating automatically across theme and light/dark switches (with clean fallbacks in default Roam). You can optionally override `--roam-tabs-hairline` in custom CSS to strengthen or soften tab borders.
+- **Pill Tabs:** Tabs sit in a rounded track centered in the topbar, level with Find or Create and the icon buttons, with the `+` beside it. The selected tab is a raised pill in the page color. Opening a tab grows it into the track and closing one collapses it (skipped when your system asks for reduced motion). When split headers need their own row, that row becomes one band in the track color.
+- **Automatic Theme Adaptation:** Reads live topbar and page surfaces alongside Roam Studio CSS variables and inherits your graph's typography, updating automatically across theme and light/dark switches (with clean fallbacks in default Roam). You can optionally override `--roam-tabs-track` in custom CSS to tint the tab track, or `--roam-tabs-hairline` to strengthen or soften the line under the bar.
 - **Navigation and keyboard access**
   - Serialized tab navigation prevents rapid tab switches from landing on the wrong page.
   - Full listener, observer, context menu, and React root cleanup on extension unload/reload.
