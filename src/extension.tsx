@@ -19,7 +19,7 @@ import { TabIcon, type TabIconResolver } from "./TabIcon";
 import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
 import { insertionCaret, resolveTabInsert, resolveTabMove, type Placement } from "./tabOrder";
 import { isSplitResizing, onSplitResizeEnd } from "./split/resizeState";
-import { activeTabDrag, endTabDrag, startTabDrag } from "./split/edgeDrop";
+import { activeTabDrag, endTabDrag, registerStripDropHandler, startTabDrag } from "./split/edgeDrop";
 
 let root: ReactDOM.Root | null = null;
 let el: HTMLElement | null = null;
@@ -318,7 +318,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
     // Cross-pane drop: preview exact insertion slot in this pane (or highlight strip when empty).
     const order = resolveTabInsert(tabs, dragged.tab, targetUid, placement);
     const caret = insertionCaret(order, dragged.tab.uid) || undefined;
-    if (drop?.target !== targetUid || drop.placement !== placement || drop.caret?.uid !== caret?.uid || drop.caret?.edge !== caret?.edge) {
+    if (!drop || drop.target !== targetUid || drop.placement !== placement || drop.caret?.uid !== caret?.uid || drop.caret?.edge !== caret?.edge) {
       setDrop({ target: targetUid, placement, caret });
     }
   };
@@ -331,8 +331,28 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
     } else {
       transferTab(dragged.paneId, dragged.tab.uid, paneId, targetUid, placement);
     }
-    endTabDrag();
   };
+
+  useLayoutEffect(() => {
+    const strip = container.current;
+    if (!strip) return;
+    return registerStripDropHandler(strip, (event, target) => {
+      const dragged = activeTabDrag;
+      if (!dragged) return;
+      if (event.type === "dragleave") {
+        if (!(event.relatedTarget instanceof Node) || !strip.contains(event.relatedTarget)) clearDrop();
+        return;
+      }
+
+      const tab = target.closest<HTMLElement>("[data-tab-uid]");
+      const rect = tab?.getBoundingClientRect();
+      // Empty space appends within the source tab's pin group or the incoming tab's group.
+      const targetUid = tab?.dataset.tabUid ?? (dragged.paneId === paneId ? tabs[tabs.length - 1]?.uid : undefined);
+      const placement = rect && event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+      if (event.type === "dragover") indicate(targetUid, placement);
+      else commitDrop(targetUid, tab && drop && drop.target === targetUid ? drop.placement : placement);
+    });
+  });
 
   const className = ["roam-tabs-container",
     overflow.start && "roam-tabs-overflow-start",
@@ -347,24 +367,6 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
       data-pane-id={paneId}
       aria-label="Open pages"
       onScroll={updateOverflow}
-      onDragOver={(event) => {
-        if (!activeTabDrag || activeTabDrag.paneId === paneId) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        indicate(undefined, "after");
-      }}
-      onDrop={(event) => {
-        if (!activeTabDrag) return;
-        if (activeTabDrag.paneId === paneId) { endTabDrag(); return; }
-        event.preventDefault();
-        event.stopPropagation();
-        commitDrop(undefined, "after");
-      }}
-      onDragLeave={(event) => {
-        // Clear the caret once the pointer leaves the strip (not when moving between tabs).
-        const next = event.relatedTarget as Node | null;
-        if (!next || !event.currentTarget.contains(next)) setDrop(undefined);
-      }}
     >
       {tabs.map((tab, index) => {
         const active = tab.uid === activeUid;
@@ -418,25 +420,8 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
               if (event.target !== event.currentTarget) return;
               startTabDrag(paneId, tab);
               event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData("text/plain", tab.uid);
+              event.dataTransfer.setData("application/x-roam-tab", "tab");
               event.stopPropagation();
-            }}
-            onDragOver={(event) => {
-              if (!activeTabDrag) return;
-              event.preventDefault();
-              event.stopPropagation();
-              event.dataTransfer.dropEffect = "move";
-              const rect = event.currentTarget.getBoundingClientRect();
-              indicate(tab.uid, event.clientX < rect.left + rect.width / 2 ? "before" : "after");
-            }}
-            onDrop={(event) => {
-              if (!activeTabDrag) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const rect = event.currentTarget.getBoundingClientRect();
-              const placement = drop?.target === tab.uid ? drop.placement
-                : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
-              commitDrop(tab.uid, placement);
             }}
             onDragEnd={endTabDrag}
             onContextMenu={(event) => {
