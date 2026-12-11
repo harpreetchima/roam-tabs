@@ -4,12 +4,16 @@
 
 ### Added
 - Middle-click a link to open it in a new tab in the pane it was clicked in, in Roam's main window and in embedded panes, without browser autoscroll or a new browser tab.
-- `Ctrl/Cmd + Alt + click` a link to open it in a new split pane to the right of the clicked pane (falls back to a new tab in Stack Mode or a window too narrow for another pane).
-- **Auto-Focus New Tabs** setting and `Roam Tabs: Toggle Auto-Focus New Tabs` command. Turned off, `Ctrl/Cmd + click` and middle-click add the tab in the background without moving Roam's main window or the pane's view.
+- `Ctrl/Cmd + Alt + click` a link to open it in a new split panel to the right of the clicked panel (falls back to a new tab when the window is too narrow for another panel).
+- **Auto-Focus New Tabs** setting and `Tabs and Panels: Toggle Auto-Focus New Tabs` command. Turned off, `Ctrl/Cmd + click` and middle-click add the tab in the background without moving Roam's main window or the panel's view.
+- Middle-click any unpinned tab to close it.
+- Chrome-style `+` button in each tab strip to open Find or Create and add a page or block as a new focused tab in that panel.
+- Drag a tab to an outer reading margin or panel divider to split it into a new panel.
 - Mouse Back/Forward side buttons step the split pane under the pointer (or, outside the panes, the focused pane) through its own history; over Roam's native pane they keep the browser's Back/Forward.
 - Opening a tab grows it into the strip and closing one collapses it, with the track and the `+` following. Skipped when the system asks for reduced motion.
 
 ### Changed
+- Renamed the repository to **Roam Tabs and Panels** (`roam-tabs-and-panels`) and the in-Roam extension, Settings tab, and Command Palette prefix to **Tabs and Panels**.
 - Tabs are now pills in a rounded track centered on the topbar's midline, level with Find or Create and the icon buttons, replacing the file tabs attached to the bar's bottom line. The selected tab is a raised pill in the page color and the `+` sits beside the track. Split headers that drop to their own row become one band in the track color. Override `--roam-tabs-track` to tint the track; `--roam-tabs-hairline` now only sets the line under the bar.
 - Roam's main window and embedded panes resolve link targets with the same rules, now including tags and title-only page refs.
 - Pages and blocks opened from Roam's Search (including newly created pages) open in the currently active/focused split pane rather than always opening in the left native pane, and the Tab Switcher palette follows the focused pane.

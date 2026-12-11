@@ -105,7 +105,7 @@ function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visi
   // Same wrapper > article structure as Roam's native pane, so its page width rules
   // (mirrored `rm-spacing--*` classes, see widthSync) apply to this pane's own width.
   return <section className="rt-pane" data-pane-id={pane.id} style={{gridColumn: column}} ref={ref}
-    aria-label={tab?.title || "Pane"}>
+    aria-label={tab?.title || "Panel"}>
     <div className="rm-article-wrapper rt-pane-scroll" ref={scroller}><div className="roam-article" ref={leaf} /></div>
   </section>;
 }
@@ -225,7 +225,7 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
     if (next) setPaneWidths(ids, next);
   }
   return <div className="rt-splitter" data-after-pane-id={panes[index].id}
-    role="separator" aria-label={`Resize panes ${index + 1} and ${index + 2}`}
+    role="separator" aria-label={`Resize panels ${index + 1} and ${index + 2}`}
     aria-orientation="vertical" aria-valuenow={Math.round(100 * panes[index].fr / (panes[index].fr + panes[index + 1].fr))}
     tabIndex={0} style={{gridColumn: 2 * index + 2}}
     onPointerDown={e => {
@@ -296,15 +296,15 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
       return <Fragment key={pane.id}>
         <header data-pane-id={pane.id} tabIndex={-1}
           className={["rt-pane-header roam-tabs", i === 0 && "rt-pane-header-first", i === last && "rt-pane-header-last"].filter(Boolean).join(" ")}
-          data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Pane ${i + 1}`}>
+          data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Panel ${i + 1}`}>
           {!native && <div className="rt-history">
             <button type="button" className="rm-topbar__arrow-button bp3-button bp3-minimal bp3-icon-arrow-left pointer bp3-small"
-              aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)} />
+              aria-label="Back in panel" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)} />
             <button type="button" className="rm-topbar__arrow-button bp3-button bp3-minimal bp3-icon-arrow-right pointer bp3-small"
-              aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)} />
+              aria-label="Forward in panel" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)} />
           </div>}
           <TabStrip tabs={pane.tabs} currentTab={activeTab(pane)} paneId={pane.id} />
-          <button type="button" className="rt-pane-close roam-tabs-icon-button" aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}><Icon icon="small-cross" /></button>
+          <button type="button" className="rt-pane-close roam-tabs-icon-button" aria-label={`Close panel ${i + 1}`} title="Close panel" onClick={() => closePane(pane.id)}><Icon icon="small-cross" /></button>
         </header>
         {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
         {i < last && <Splitter panes={workspace.panes} index={i} />}

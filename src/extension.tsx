@@ -240,7 +240,7 @@ export function renderHorizontalApp(tabs: Tab[], currentTab: Tab | undefined, pa
 function openInSidebar(uid: string) {
   Promise.resolve().then(() => window.roamAlphaAPI.ui.rightSidebar.addWindow({
     window: { "block-uid": uid, type: "outline" },
-  })).catch((error) => console.error("Roam Tabs could not open the sidebar:", error));
+  })).catch((error) => console.error("Tabs and Panels: could not open the sidebar:", error));
 }
 
 type DropIndicator = { target?: string; placement: Placement; caret?: { uid: string; edge: Placement } };

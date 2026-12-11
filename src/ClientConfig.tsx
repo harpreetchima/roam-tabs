@@ -51,7 +51,7 @@ export function ClientConfig({
         );
       } catch (error) {
         if (!current) return;
-        console.error("Roam Tabs: could not search pages", error);
+        console.error("Tabs and Panels: could not search pages", error);
         setFilteredPages([]);
       }
     }, 300);
