@@ -2,7 +2,7 @@ import { canSplitAtEdge, loadTabsFromSettings, splitTabAtEdge } from "../config"
 import type { Tab } from "../type";
 import type { SplitSide } from "./model";
 
-// A side needs a usable pointer target beyond the article and scrollbar.
+// A reading margin must be wide enough to serve as a pointer target.
 const MIN_MARGIN_PX = 32;
 export let activeTabDrag: {paneId: string; tab: Tab; controller: AbortController} | undefined;
 
@@ -13,51 +13,85 @@ export function registerStripDropHandler(strip: Element, handle: (event: DragEve
   return () => { stripDropHandlers.delete(strip); };
 }
 
-function hoveredMargin(target: Element, x: number, y: number) {
-  const pane = target.closest<HTMLElement>(".roam-body-main, .rt-pane");
-  const main = pane?.closest<HTMLElement>(".roam-main");
-  if (!main || target.closest(".roam-article") || !canSplitAtEdge()) return;
+function paneEdge(pane: HTMLElement, target: Element, x: number, bounds: {left: number; right: number; bottom: number},
+  index: number, count: number) {
+  let {left, right, bottom} = bounds;
   const wrapper = pane.querySelector<HTMLElement>(".rm-article-wrapper");
-  const article = wrapper?.querySelector(".roam-article");
-  if (!article || wrapper.classList.contains("rm-spacing--full")) return;
-  // The native width setting can change a frame before widthSync updates embedded panes.
-  if (pane.matches(".rt-pane") && main.querySelector(":scope > .roam-body-main .rm-article-wrapper")
-    ?.classList.contains("rm-spacing--full")) return;
+  const scroller = wrapper || pane;
+  // clientLeft includes a left-side scrollbar in RTL. Keep both gutters out of the hit area.
+  const scroll = scroller.getBoundingClientRect();
+  const scrollLeft = scroll.left + scroller.clientLeft;
+  if (scroller.clientLeft) {
+    left = Math.max(left, scrollLeft);
+    if (x < scrollLeft) return;
+  }
+  if (scroller.offsetWidth > scroller.clientWidth + scroller.clientLeft) {
+    right = Math.min(right, scrollLeft + scroller.clientWidth);
+    if (x >= right) return;
+  }
+  if (scroller.offsetHeight > scroller.clientHeight + scroller.clientTop) {
+    bottom = Math.min(bottom, scroll.top + scroller.clientTop + scroller.clientHeight);
+  }
+  if (right <= left) return;
+  const column = wrapper?.querySelector(".roam-article")?.getBoundingClientRect();
+  // Respect a newly selected full-width setting before widthSync reaches an embedded pane.
+  const full = wrapper?.classList.contains("rm-spacing--full") || (index > 0 &&
+    pane.closest(".roam-main")?.querySelector(":scope > .roam-body-main .rm-article-wrapper.rm-spacing--full"));
+  // Up to 15% per edge keeps at least 70% inert even when a scrollbar narrows a 240px pane.
+  const band = Math.min(64, (right - left) * 0.15);
+  const sides: SplitSide[] = index === 0 ? ["right"] : ["left", "right"];
+  for (const side of sides) {
+    const margin = column?.width && !full ? (side === "left" ? column.left - left : right - column.right) : 0;
+    let width = band;
+    if (margin >= MIN_MARGIN_PX) {
+      if (target.closest(".roam-article")) continue;
+      width = Math.min(margin, right - left);
+    } else if (count === 1) continue;
+    const start = side === "left" ? left : right - width;
+    // The event target determines the pane's outer edge. Only test the inner edge:
+    // at fractional zoom Chromium can hit this pane just across its CSS border.
+    if (side === "left" ? x < start + width : x >= start) return {side, left: start, width, bottom};
+  }
+}
 
-  // The article's border box already reflects wrapper padding AND a theme's narrower
-  // max-width/auto margins. Its own padding belongs to the editor, even below the text.
-  const column = article.getBoundingClientRect();
-  if (!column.width) return;
-  const side: SplitSide = x < column.left ? "left" : "right";
-  if (side === "right" && x < column.right) return;
+function hoveredEdge(target: Element, x: number, y: number) {
+  const surface = target.closest<HTMLElement>(".roam-body-main, .rt-pane, .rt-splitter");
+  const main = surface?.closest<HTMLElement>(".roam-main");
+  if (!main || !canSplitAtEdge()) return;
   const workspace = loadTabsFromSettings();
-  const edge = workspace.panes[side === "left" ? 0 : workspace.panes.length - 1];
-  if (edge.id !== (pane.dataset.paneId || workspace.nativePaneId)) return;
+  const divider = surface.matches(".rt-splitter");
+  const paneId = divider ? surface.dataset.afterPaneId : surface.dataset.paneId || workspace.nativePaneId;
+  const index = workspace.panes.findIndex(p => p.id === paneId);
+  if (index < 0) return;
 
   const area = main.getBoundingClientRect();
-  const body = pane.getBoundingClientRect();
-  const scroll = wrapper.getBoundingClientRect();
-  // clientLeft/clientWidth exclude the scrollbar, including a left-side gutter in RTL.
-  let left = Math.max(area.left, body.left, 0);
-  let right = Math.min(area.right, body.right, window.innerWidth);
-  const scrollLeft = scroll.left + wrapper.clientLeft;
-  if (wrapper.clientLeft) left = Math.max(left, scrollLeft);
-  if (wrapper.offsetWidth > wrapper.clientWidth + wrapper.clientLeft) right = Math.min(right, scrollLeft + wrapper.clientWidth);
-  const rail = document.querySelector(side === "left" ? ".roam-sidebar-container" : "#right-sidebar")?.getBoundingClientRect();
-  if (side === "left") {
-    right = Math.min(right, column.left);
-    if (rail?.width) left = Math.max(left, rail.right);
-  } else {
-    left = Math.max(left, column.right);
-    if (rail?.width) right = Math.min(right, rail.left);
-  }
+  const box = surface.getBoundingClientRect();
+  const rail = document.querySelector("#right-sidebar")?.getBoundingClientRect();
+  const sidebar = document.querySelector(".roam-sidebar-container")?.getBoundingClientRect();
+  const visibleLeft = Math.max(0, area.left, sidebar?.right || 0);
+  const visibleRight = Math.min(window.innerWidth, area.right, rail?.width ? rail.left : Infinity);
+  if (x < visibleLeft || x >= visibleRight) return;
+  const left = Math.max(box.left, visibleLeft);
+  const right = Math.min(box.right, visibleRight);
   const bar = main.querySelector(".rm-topbar")?.getBoundingClientRect();
-  const header = main.querySelector(`.rt-pane-header-${side === "left" ? "first" : "last"}`)?.getBoundingClientRect();
-  const top = Math.max(body.top, area.top, bar?.bottom || 0, header?.bottom || 0, 0);
-  const bottom = Math.min(body.bottom, area.bottom, window.innerHeight);
-  if (right - left < MIN_MARGIN_PX || x < left || x >= right || y < top || y >= bottom) return;
-  return {side, main, left: left - area.left - main.clientLeft + main.scrollLeft,
-    top: top - area.top - main.clientTop + main.scrollTop, width: right - left, height: bottom - top};
+  const header = main.querySelector(".rt-pane-header-first")?.getBoundingClientRect();
+  const top = Math.max(0, area.top, box.top, bar?.bottom || 0, header?.bottom || 0);
+  const bottom = Math.min(window.innerHeight, area.bottom, box.bottom);
+  if (left >= right || y < top || y >= bottom) return;
+
+  const edge = divider ? {side: "right" as const, left, width: right - left, bottom}
+    : paneEdge(surface, target, x, {left, right, bottom}, index, workspace.panes.length);
+  if (!edge || y >= edge.bottom) return;
+  const slot = index + (edge.side === "right" ? 1 : 0);
+  const interior = slot < workspace.panes.length;
+  // Both pane edges and the divider paint the same strip. The divider itself splits its left neighbor.
+  const preview = interior && !divider ? main.querySelector(
+    `.rt-splitter[data-after-pane-id="${CSS.escape(workspace.panes[slot - 1].id)}"]`)?.getBoundingClientRect() : edge;
+  if (!preview) return;
+  return {paneId, side: edge.side, main, interior,
+    left: preview.left - area.left - main.clientLeft + main.scrollLeft,
+    top: top - area.top - main.clientTop + main.scrollTop,
+    width: preview.width, height: Math.min(bottom, preview.bottom) - top};
 }
 
 export function endTabDrag() {
@@ -86,7 +120,7 @@ export function startTabDrag(paneId: string, tab: Tab) {
     try {
       if (event.type === "dragleave" || handleStrip) {
         // Keep shielding if the pointer leaves the window and re-enters before dragend.
-        hide();
+        if (handleStrip || !event.relatedTarget) hide();
         if (handleStrip && target) {
           if (event.type !== "dragleave" && event.dataTransfer) event.dataTransfer.dropEffect = "move";
           handleStrip(event, target);
@@ -94,17 +128,17 @@ export function startTabDrag(paneId: string, tab: Tab) {
         return;
       }
 
-      const zone = target && hoveredMargin(target, event.clientX, event.clientY);
+      const zone = target && hoveredEdge(target, event.clientX, event.clientY);
       if (event.dataTransfer) event.dataTransfer.dropEffect = zone ? "move" : "none";
       if (!zone) { hide(); return; }
-      if (event.type === "drop") { splitTabAtEdge(paneId, tab.uid, zone.side); return; }
+      if (event.type === "drop") { splitTabAtEdge(paneId, tab.uid, zone.paneId, zone.side); return; }
 
       if (!preview) {
         preview = document.createElement("div");
         preview.className = "rt-edge-drop";
         preview.setAttribute("aria-hidden", "true");
       }
-      preview.dataset.side = zone.side;
+      preview.toggleAttribute("data-seam", zone.interior);
       Object.assign(preview.style, {left: `${zone.left}px`, top: `${zone.top}px`,
         width: `${zone.width}px`, height: `${zone.height}px`});
       if (preview.parentElement !== zone.main) zone.main.append(preview);

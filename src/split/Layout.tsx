@@ -220,7 +220,8 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
     } : undefined);
     if (next) setPaneWidths(ids, next);
   }
-  return <div className="rt-splitter" role="separator" aria-label={`Resize panes ${index + 1} and ${index + 2}`}
+  return <div className="rt-splitter" data-after-pane-id={panes[index].id}
+    role="separator" aria-label={`Resize panes ${index + 1} and ${index + 2}`}
     aria-orientation="vertical" aria-valuenow={Math.round(100 * panes[index].fr / (panes[index].fr + panes[index + 1].fr))}
     tabIndex={0} style={{gridColumn: 2 * index + 2}}
     onPointerDown={e => {
@@ -336,13 +337,8 @@ function paint() {
   main.classList.toggle("rt-split", wide);
   if (wide) {
     if (!isSplitResizing()) main.style.gridTemplateColumns = columns(state.panes.map(p => p.fr));
-    const nativeCol = String(2 * state.panes.findIndex(p => p.id === state.nativePaneId) + 1);
-    if (main.style.getPropertyValue("--rt-native-col") !== nativeCol) {
-      main.style.setProperty("--rt-native-col", nativeCol);
-    }
   } else {
     main.style.gridTemplateColumns = "";
-    main.style.removeProperty("--rt-native-col");
     if (state.focusedPaneId !== state.nativePaneId) markPane(state.nativePaneId);
   }
   // Place the headers beside Roam's topbar controls before the split's first frame.
@@ -367,7 +363,6 @@ export function disposeSplit() {
   main?.removeEventListener("focusin", focusFromEvent, true);
   main?.classList.remove("rt-split");
   if (main) main.style.gridTemplateColumns = "";
-  main?.style.removeProperty("--rt-native-col");
   if (host) closeTabContextMenu();
   root?.unmount(); root = null;
   host?.remove(); host = null;
