@@ -5,7 +5,7 @@ import type { CacheTab, Tab } from "./type";
 import type { RoamExtensionAPI } from "roam-types";
 import { renderHorizontalApp } from "./extension";
 import { renderSplit, focusPaneElement, panesFit, splitVisible } from "./split/Layout";
-import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, replacePane,
+import { activeTab as selected, paneById, mirror, normalizeWorkspace, relabel, remember, replacePane,
   ROUTE_FIELDS, routedPane, routeTab, splitPane, stepHistory, withoutPane, withoutTab, type Pane, type SplitSide, type Workspace } from "./split/model";
 import type { LinkOpen } from "./links";
 import { forgetPositions, nativeScrollTop, releaseForPromotion, restoreNative, restoreNativeScroll } from "./split/views";
@@ -26,6 +26,7 @@ let state = normalizeWorkspace(null);
 let preferences: Record<string, any> = {};
 const preferenceListeners = new Set<() => void>();
 let renderTimer: ReturnType<typeof setTimeout> | undefined;
+let labelTimer: ReturnType<typeof setTimeout> | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingSave: CacheTab | undefined;
 let saveInFlight: Promise<void> | undefined;
@@ -66,6 +67,8 @@ const RETURN_CHECK_MS = 600;
 const VERIFY_MS = 250;
 const MAX_RETURNS = 3;
 const FOCUS_HOLD_MS = 1500;
+// Leaves room for Roam's own blur handling to save the block before labels are read.
+const RELABEL_MS = 100;
 let searchPick: SearchPick | undefined;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let restoring: Restore | undefined;
@@ -188,6 +191,22 @@ function commit(next: Workspace) {
   renderAppForConfig();
 }
 
+// Tab labels catch up with edits whenever a block editor is left, not keystroke by
+// keystroke. Every tab is read again, so edits made in the sidebar or another pane
+// (or a page rename) are picked up too.
+function onEditorLeft(event: FocusEvent) {
+  if (!alive || !(event.target instanceof HTMLTextAreaElement)) return;
+  clearTimeout(labelTimer);
+  labelTimer = setTimeout(refreshLabels, RELABEL_MS);
+}
+
+function refreshLabels() {
+  labelTimer = undefined;
+  if (!alive) return;
+  const panes = state.panes.map(pane => relabel(pane, pullRoute));
+  if (panes.some((pane, index) => pane !== state.panes[index])) commit(mirror(panes, state.focusedPaneId));
+}
+
 function setPreference(key: string, value: any) {
   if (!alive || preferences[key] === value) return;
   preferences[key] = value;
@@ -234,6 +253,7 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   if (saved && (saved.version !== 2 || saved.panes?.[0]?.id !== state.nativePaneId)) scheduleSave();
   window.addEventListener("pagehide", flushOnPageHide);
   window.addEventListener("beforeunload", flushOnPageHide);
+  document.addEventListener("focusout", onEditorLeft, true);
   for (const key of Object.keys(metrics) as (keyof typeof metrics)[]) metrics[key] = 0;
 
   const add = (label: string, callback: () => void) => API.ui.commandPalette.addCommand({
@@ -310,6 +330,9 @@ export function stopConfig() {
   saveTimer = undefined;
   window.removeEventListener("pagehide", flushOnPageHide);
   window.removeEventListener("beforeunload", flushOnPageHide);
+  document.removeEventListener("focusout", onEditorLeft, true);
+  clearTimeout(labelTimer);
+  labelTimer = undefined;
   // Start the settings write now, before later disposers await native view teardown.
   if (wasAlive) flushOnStop = flushTabs().catch(report);
   delete (window as any).__roamTabsDebug;
@@ -529,7 +552,8 @@ function openLink(id: string, uid: string, how: LinkOpen, swallowOnMiss: boolean
 export function paneHistory(id: string, delta: number) {
   const p = paneById(state, id);
   if (!alive || !p || id === state.nativePaneId) return;
-  const next = stepHistory(p, delta);
+  const stepped = stepHistory(p, delta);
+  const next = stepped === p ? p : relabel(stepped, pullRoute);
   // At either end of its history the pane stays put, but the press still focuses it.
   if (next !== p || state.focusedPaneId !== id) commit(replacePane(state, next, id));
 }

@@ -22,7 +22,7 @@ Browser-style tabs and side-by-side split panels for Roam Research. Tabs sit dir
 - **Pin tabs:** Right-click a tab → **Pin** (or run `Tabs and Panels: Pin`). Pinned tabs stay grouped on the left and cannot be closed accidentally; click the pin icon to unpin.
 - **Reorder and scroll:** Drag tabs left or right to reorder them within their pinned or unpinned group. When many tabs are open, the strip scrolls horizontally with faded edges — plain mouse-wheel scrolling glides sideways without interfering with browser zoom or trackpad gestures.
 - **Open in Right Sidebar:** `Shift + click` any tab.
-- **Tab menu:** Right-click any tab (or press `Shift + F10` when focused) for **Split Right**, **Close**, **Close Others**, **Close to the Right**, **Copy Page Reference**, **Open in Sidebar**, and **Pin / Unpin**.
+- **Tab menu:** Right-click any tab (or press `Shift + F10` when focused) for **Split Right**, **Close**, **Close Others**, **Close to the Right**, **Copy Page Reference** (**Copy Block Reference** on a block tab), **Open in Sidebar**, and **Pin / Unpin**.
 - **Quick Tab Switcher:** Run `Tabs and Panels: Switch Tab...` from the Command Palette (or bind a custom hotkey in **Settings → Hotkeys**) to filter open tabs in the active panel by typing, jump with `Enter`, or drag the `⋮⋮` handle to reorder tabs when unfiltered.
 - **Keyboard navigation:** Tab into the strip, move with `←` / `→` / `Home` / `End`, switch with `Enter` / `Space`, close unpinned tabs with `Delete` / `Backspace`, and open the tab menu with `Shift + F10`.
 

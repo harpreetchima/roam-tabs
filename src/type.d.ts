@@ -11,9 +11,8 @@ export type Tab = {
   title: string;
   blockUid: string;
   /**
-   * Set only on block tabs (opened with Ctrl/Cmd+click on a block): `uid` is then
-   * the block's UID (the tab identity) and this is the page that contains it.
-   * Page tabs leave it unset, and their identity is the page UID.
+   * A tab is identified by what it shows: `uid` (always equal to `blockUid`) is the
+   * page or block on screen. Set while it shows a block: the page containing it.
    */
   pageUid?: string;
   scrollTop?: number;
