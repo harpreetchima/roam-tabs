@@ -20,7 +20,7 @@ export const extension_helper = {
         try {
           await dispose();
         } catch (error) {
-          console.error("Roam Tabs cleanup failed:", error);
+          console.error("Tabs and Panels cleanup failed:", error);
         }
       }
     })().finally(() => {

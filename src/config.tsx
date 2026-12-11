@@ -75,7 +75,7 @@ let identity = { uid: "", admin: false, key: "" };
 const metrics = { renders: 0, writes: 0, navigations: 0, lookups: 0 };
 
 function report(error: unknown) {
-  console.error("[Roam Tabs]", error);
+  console.error("[Tabs and Panels]", error);
 }
 
 function writeSetting(key: string, value: any) {
@@ -239,19 +239,19 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   const add = (label: string, callback: () => void) => API.ui.commandPalette.addCommand({
     label, callback: () => { if (alive) callback(); },
   });
-  add("Roam Tabs: Toggle Auto-Focus New Tabs", () => setPreference(Keys.AutoFocusNewTab, !isAutoFocusNewTab()));
-  add("Roam Tabs: Switch Tab...", () => globalSwitchCommandOperator.open());
-  add("Roam Tabs: Split Right", () => splitRight(commandPane().id));
-  add("Roam Tabs: Close Current Pane", () => closePane(commandPane().id));
-  add("Roam Tabs: Focus Next Pane", () => cyclePane(1));
-  add("Roam Tabs: Focus Previous Pane", () => cyclePane(-1));
-  add("Roam Tabs: Close Current Tab", () => { const p = commandPane(); if (p.activeUid) removeTab(p.activeUid, p.id); });
-  add("Roam Tabs: Close Other Tabs", () => { const p = commandPane(); if (p.activeUid) removeOtherTabs(p.activeUid, p.id); });
-  add("Roam Tabs: Close to the right", () => { const p = commandPane(); if (p.activeUid) removeTabsToTheRightOf(p.activeUid, p.id); });
-  add("Roam Tabs: Pin", () => { const p = commandPane(); if (p.activeUid) toggleTabPin(p.activeUid, p.id); });
+  add("Tabs and Panels: Toggle Auto-Focus New Tabs", () => setPreference(Keys.AutoFocusNewTab, !isAutoFocusNewTab()));
+  add("Tabs and Panels: Switch Tab...", () => globalSwitchCommandOperator.open());
+  add("Tabs and Panels: Split Right", () => splitRight(commandPane().id));
+  add("Tabs and Panels: Close Current Panel", () => closePane(commandPane().id));
+  add("Tabs and Panels: Focus Next Panel", () => cyclePane(1));
+  add("Tabs and Panels: Focus Previous Panel", () => cyclePane(-1));
+  add("Tabs and Panels: Close Current Tab", () => { const p = commandPane(); if (p.activeUid) removeTab(p.activeUid, p.id); });
+  add("Tabs and Panels: Close Other Tabs", () => { const p = commandPane(); if (p.activeUid) removeOtherTabs(p.activeUid, p.id); });
+  add("Tabs and Panels: Close to the Right", () => { const p = commandPane(); if (p.activeUid) removeTabsToTheRightOf(p.activeUid, p.id); });
+  add("Tabs and Panels: Pin", () => { const p = commandPane(); if (p.activeUid) toggleTabPin(p.activeUid, p.id); });
 
   API.settings.panel.create({
-    tabTitle: "Tabs",
+    tabTitle: "Tabs and Panels",
     settings: [
       { id: Keys.AutoFocusNewTab, name: "Auto-Focus New Tabs",
         description: "Switch to a tab opened with Ctrl/Cmd+click or middle-click. Turn off to open it in the background.",

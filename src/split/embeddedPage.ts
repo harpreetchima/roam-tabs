@@ -142,7 +142,7 @@ export function createEmbeddedPage(
         });
       }
     })().catch((error) => {
-      console.error("Roam Tabs: could not update an embedded page", error);
+      console.error("Tabs and Panels: could not update an embedded page", error);
     }).finally(() => {
       running = null;
       // A newer request may have arrived while an API operation was pending.

@@ -1,15 +1,15 @@
 {
-  "name": "roam-tabs-for-roam-studio",
+  "name": "roam-tabs-and-panels",
   "version": "1.0.0",
-  "description": "Browser-style topbar tabs and split panes for Roam Research, styled for Roam Studio and light and dark themes.",
+  "description": "Browser-style topbar tabs and split panels for Roam Research. Works out of the box in default Roam, Roam Studio, and light and dark themes.",
   "author": "Harpreet Chima",
   "repository": {
     "type": "git",
-    "url": "https://github.com/harpreetchima/roam-tabs.git"
+    "url": "https://github.com/harpreetchima/roam-tabs-and-panels.git"
   },
-  "homepage": "https://github.com/harpreetchima/roam-tabs#readme",
+  "homepage": "https://github.com/harpreetchima/roam-tabs-and-panels#readme",
   "bugs": {
-    "url": "https://github.com/harpreetchima/roam-tabs/issues"
+    "url": "https://github.com/harpreetchima/roam-tabs-and-panels/issues"
   },
   "main": "extension.js",
   "scripts": {
@@ -53,7 +53,7 @@
     "vite-plugin-remove-console": "^1.3.0"
   },
   "roam": {
-    "id": "roam-tabs-for-roam-studio",
+    "id": "tabs-and-panels",
     "icon": "./favicon.png"
   }
 }

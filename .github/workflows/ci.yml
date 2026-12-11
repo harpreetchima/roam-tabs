@@ -47,6 +47,7 @@ jobs:
           mkdir -p _site
           touch _site/.nojekyll
           cp extension.js extension.css README.md CHANGELOG.md favicon.png _site/
+          if [ -d screenshots ]; then cp -r screenshots _site/; fi
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
