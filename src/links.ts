@@ -166,7 +166,10 @@ export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions
   };
   // A press's click/auxclick is dispatched in the same task as its mouseup; a press
   // that ends without one must not swallow a later keyboard click or stale middle press.
-  const up = () => {
+  const up = (e: MouseEvent) => {
+    // Linux pastes the primary selection into the focused editor or Search input
+    // on mouseup, even after the link's middle mousedown was canceled.
+    if (e.button === 1 && pendingMiddle) e.preventDefault();
     if (consumed !== undefined || pendingMiddle) { clearTimeout(release); release = setTimeout(forget); }
   };
   const types = ["mousedown", "click", "auxclick"] as const;
