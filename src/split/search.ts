@@ -11,7 +11,39 @@ const SURFACE = [
 // Inputs and menus that belong to a pane, a sidebar or Roam Tabs itself are never global search.
 const OWNED = ".roam-body-main, .rt-pane, .rt-pane-header, .roam-tabs, .roam-tabs-switch-omnibar, #right-sidebar";
 const ITEM = '.bp3-menu-item, [role="option"], [class*="list-item"], li';
-export const SEARCH_ROW = ".rm-find-or-create__menu .bp3-menu-item";
+export const SEARCH_ROW = ":is(.rm-find-or-create__menu, .rm-find-or-create-modal-body__list) .bp3-menu-item";
+const FIND_INPUT = "#find-or-create-input, #rm-find-or-create-modal-input";
+
+let newTabSearch: {paneId: string; input?: Element} | undefined;
+let openTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function isNewTabSearchRow(target: Element) {
+  return !!newTabSearch?.input && document.activeElement === newTabSearch.input && !!target.closest(SEARCH_ROW);
+}
+
+export function cancelNewTabSearch() {
+  clearTimeout(openTimer);
+  openTimer = undefined;
+  newTabSearch = undefined;
+}
+
+export function openNewTabSearch(paneId: string) {
+  cancelNewTabSearch();
+  const input = document.querySelector<HTMLInputElement>(FIND_INPUT);
+  if (input) {
+    input.focus();
+    if (document.activeElement === input) {
+      newTabSearch = {paneId, input};
+      return;
+    }
+  }
+  const trigger = document.querySelector<HTMLElement>(".rm-topbar .bp3-button:has(> .bp3-icon-search)");
+  if (!trigger) return;
+  // Narrow Roam mounts and focuses a distinct modal after the magnifier click.
+  newTabSearch = {paneId};
+  openTimer = setTimeout(cancelNewTabSearch, 1000);
+  trigger.click();
+}
 const SIDEBAR_LINK = ".starred-pages .page, a[href], [data-link-uid], [data-link-title], [data-tag]";
 const ACTIVE = '.bp3-menu-item.bp3-active, [role="option"][aria-selected="true"], [class*="list-item"].bp3-active';
 const MODIFIERS = new Set(["Control", "Meta", "Shift", "Alt"]);
@@ -32,7 +64,11 @@ function inResults(el: Element) {
 
 // The sibling <sup> is a reference count, not part of the page title.
 export function searchPageTitle(item: Element) {
-  return item.querySelector(".rm-find-or-create-row__title > span")?.textContent;
+  const title = item.querySelector(".rm-find-or-create-row__title > span");
+  // New-page and date suggestion rows put the title after the label.
+  return title?.classList.contains("rm-find-or-create-row__label")
+    ? title.nextSibling?.textContent
+    : title?.textContent;
 }
 
 // Roam's block results expose only a snippet in the DOM. Its React list key
@@ -72,7 +108,7 @@ export function isSearchResultTarget(el: Element): boolean {
   return searching() && inResults(el);
 }
 
-export type SearchGesture = { modified: boolean; texts: string[] };
+export type SearchGesture = { modified: boolean; texts: string[]; newTabPane?: string; blockUid?: string };
 
 /**
  * Report selections in Roam's global search (a primary press on a result, or Enter in
@@ -85,14 +121,45 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
   const middle = (event: MouseEvent) => {
     if (event.button !== 1 || event.shiftKey || !(event.target instanceof Element) || !isSearchResultTarget(event.target)) return;
     const item = event.target.closest<HTMLElement>(ITEM);
-    if (!item?.querySelector(".rm-find-or-create-row--block")) return;
+    if (!item || (!isNewTabSearchRow(item) && !item.querySelector(".rm-find-or-create-row--block"))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    onPick({modified: true, texts: []});
+    if (!newTabSearch) onPick({modified: true, texts: []});
     item.click();
+  };
+  const focusIn = (event: FocusEvent) => {
+    if (newTabSearch && event.target instanceof Element && event.target.matches(FIND_INPUT)) {
+      if (newTabSearch.input && newTabSearch.input !== event.target) { cancelNewTabSearch(); return; }
+      clearTimeout(openTimer);
+      newTabSearch.input = event.target;
+    }
+  };
+  const focusOut = (event: FocusEvent) => {
+    if (event.target === newTabSearch?.input) cancelNewTabSearch();
+  };
+  // Roam commits these rows on click, after mousedown would move focus to the li.
+  // Keep the input (and its popover) alive until the actual selection or cancellation.
+  const down = (event: MouseEvent) => {
+    if (event.button <= 1 && event.target instanceof Element && isNewTabSearchRow(event.target)) {
+      event.preventDefault();
+    }
+  };
+  const pickNewTab = (item: HTMLElement, modified: boolean) => {
+    const paneId = newTabSearch.paneId;
+    cancelNewTabSearch();
+    onPick({modified, texts: texts(item), newTabPane: paneId, blockUid: searchBlockUid(item)});
+  };
+  const click = (event: MouseEvent) => {
+    if (!newTabSearch?.input || event.button !== 0 || !(event.target instanceof Element)) return;
+    const item = event.target.closest<HTMLElement>(SEARCH_ROW);
+    if (item && !event.shiftKey && !event.altKey) pickNewTab(item, event.ctrlKey || event.metaKey);
   };
   const pointer = (event: PointerEvent) => {
     if (!(event.target instanceof Element)) return;
+    if (newTabSearch) {
+      if (event.target === newTabSearch.input || event.target.closest(SEARCH_ROW)) return;
+      cancelNewTabSearch();
+    }
     if (searching() && inResults(event.target)) {
       // Shift/Alt keep Roam's sidebar behaviors; pressing the query box or backdrop is not a pick.
       if (event.button === 0 && !event.shiftKey && !event.altKey && !event.target.closest("input, textarea")) {
@@ -115,18 +182,31 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
   };
   const key = (event: KeyboardEvent) => {
     if (MODIFIERS.has(event.key)) return;
+    if (event.key === "Escape") { cancelNewTabSearch(); onOther(); return; }
     const target = event.target instanceof Element ? event.target : null;
     if (!target || !surface(target)) { onOther(); return; }
     if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing) return;
+    if (newTabSearch?.input === target) {
+      const item = document.querySelector<HTMLElement>(SEARCH_ROW + ".bp3-active");
+      if (item) pickNewTab(item, event.ctrlKey || event.metaKey);
+      return;
+    }
     const item = target.matches("input, textarea") ? activeResult(target) : target.closest(ITEM) || activeResult(target);
     onPick({modified: event.ctrlKey || event.metaKey, texts: texts(item)});
   };
-  document.addEventListener("pointerdown", pointer, true);
-  document.addEventListener("auxclick", middle, true);
-  document.addEventListener("keydown", key, true);
+  const scope = new AbortController();
+  const capture = {capture: true, signal: scope.signal};
+  document.addEventListener("focusin", focusIn, capture);
+  document.addEventListener("focusout", focusOut, capture);
+  document.addEventListener("mousedown", down, capture);
+  document.addEventListener("click", click, capture);
+  window.addEventListener("blur", cancelNewTabSearch, {signal: scope.signal});
+  window.addEventListener("dragstart", cancelNewTabSearch, capture);
+  document.addEventListener("pointerdown", pointer, capture);
+  document.addEventListener("auxclick", middle, capture);
+  document.addEventListener("keydown", key, capture);
   return () => {
-    document.removeEventListener("pointerdown", pointer, true);
-    document.removeEventListener("auxclick", middle, true);
-    document.removeEventListener("keydown", key, true);
+    scope.abort();
+    cancelNewTabSearch();
   };
 }

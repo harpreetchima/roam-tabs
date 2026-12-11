@@ -13,6 +13,7 @@ import {
   moveTab,
   transferTab,
   splitRight,
+  newTabInPane,
 } from "./config";
 import type { Tab } from "./type";
 import { TabIcon, type TabIconResolver } from "./TabIcon";
@@ -45,10 +46,38 @@ function surfaceColor(element: Element | null): string | undefined {
   }
 }
 
+let arrowHost: HTMLElement | null = null;
+
+function clearBackMask() {
+  arrowHost?.removeAttribute("data-rt-mirror-back");
+  arrowHost?.style.removeProperty("--roam-tabs-back-mask");
+  arrowHost = null;
+}
+
+// Studio 2.8.2 supplies only the Forward mask. Use that actual theme asset
+// for both Back buttons until a theme provides its own left-arrow mapping.
+function syncBackMask(topbar: Element | null) {
+  const main = topbar?.closest<HTMLElement>(".roam-main");
+  if (main !== arrowHost) clearBackMask();
+  const controls = topbar?.querySelector(".rm-electron-nav-forward-btn")?.parentElement ?? main?.querySelector(".rt-history");
+  const forward = controls?.querySelector(".rm-topbar__arrow-button.bp3-icon-arrow-right");
+  const back = controls?.querySelector(".rm-topbar__arrow-button.bp3-icon-arrow-left");
+  const mask = forward && getComputedStyle(forward, "::before").maskImage;
+  if (!mask || mask === "none" || !back || getComputedStyle(back).getPropertyValue("--rs-x-icon") ||
+      !getComputedStyle(forward).getPropertyValue("--rs-x-icon")) {
+    clearBackMask();
+    return;
+  }
+  arrowHost = main;
+  main.style.setProperty("--roam-tabs-back-mask", mask);
+  main.toggleAttribute("data-rt-mirror-back", true);
+}
+
 function syncThemeTokens() {
   themeFrame = 0;
   if (!el) return;
   const topbar = document.querySelector(".rm-topbar");
+  syncBackMask(topbar);
   const canvas = document.querySelector(".roam-body-main");
   const strip = surfaceColor(topbar);
   const page = surfaceColor(canvas);
@@ -142,6 +171,7 @@ export function disposeHorizontalApp() {
   endTabDrag();
   closeTabContextMenu();
   unwatchTheme();
+  clearBackMask();
   unwatchTopbar();
   try {
     root?.unmount();
@@ -206,6 +236,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
   resolveIcon?: TabIconResolver;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const dropArea = useRef<HTMLDivElement>(null);
   const [drop, setDrop] = useState<DropIndicator | undefined>();
   const activeUid = currentTab?.uid;
   // Roving tab stop: independent of selection, so the strip stays reachable with
@@ -334,13 +365,13 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
   };
 
   useLayoutEffect(() => {
-    const strip = container.current;
-    if (!strip) return;
-    return registerStripDropHandler(strip, (event, target) => {
+    const area = dropArea.current;
+    if (!area) return;
+    return registerStripDropHandler(area, (event, target) => {
       const dragged = activeTabDrag;
       if (!dragged) return;
       if (event.type === "dragleave") {
-        if (!(event.relatedTarget instanceof Node) || !strip.contains(event.relatedTarget)) clearDrop();
+        if (!(event.relatedTarget instanceof Node) || !area.contains(event.relatedTarget)) clearDrop();
         return;
       }
 
@@ -360,97 +391,101 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
     drop && activeTabDrag && activeTabDrag.paneId !== paneId && "roam-tabs-drop-pane"].filter(Boolean).join(" ");
 
   return (
-    <div
-      ref={container}
-      className={className}
-      role="tablist"
-      data-pane-id={paneId}
-      aria-label="Open pages"
-      onScroll={updateOverflow}
-    >
-      {tabs.map((tab, index) => {
-        const active = tab.uid === activeUid;
-        const icon = resolveIcon?.({ tab: { ...tab, isBlock: !!tab.pageUid }, active, paneId });
-        const tabClassName = ["roam-tab",
-          active && "roam-tab-active",
-          tab.pin && "roam-tab-pinned",
-          drop?.caret?.uid === tab.uid && `roam-tab-drop-${drop.caret.edge}`].filter(Boolean).join(" ");
-        return (
-          <div
-            key={tab.uid}
-            data-tab-uid={tab.uid}
-            className={tabClassName}
-            role="tab"
-            tabIndex={tab.uid === rovingUid ? 0 : -1}
-            aria-selected={active}
-            aria-keyshortcuts={tab.pin ? "Shift+F10" : "Delete Shift+F10"}
-            title={tab.title}
-            draggable
-            onFocus={(event) => { if (event.target === event.currentTarget) setFocusUid(tab.uid); }}
-            onClick={(event) => {
-              closeTabContextMenu();
-              if (event.shiftKey) openInSidebar(tab.uid);
-              else focusTab(tab.uid, {paneId});
-            }}
-            onKeyDown={(event) => {
-              if (event.target !== event.currentTarget) return;
-              const move = (to: number) => {
-                event.preventDefault();
-                focusTabElement(tabs[Math.max(0, Math.min(tabs.length - 1, to))]?.uid);
-              };
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                focusTab(tab.uid, {paneId});
-              } else if (event.key === "ArrowLeft") move(index - 1);
-              else if (event.key === "ArrowRight") move(index + 1);
-              else if (event.key === "Home") move(0);
-              else if (event.key === "End") move(tabs.length - 1);
-              else if ((event.key === "Delete" || event.key === "Backspace") && !tab.pin) {
-                event.preventDefault();
-                pendingFocus.current = (tabs[index + 1] || tabs[index - 1])?.uid;
-                removeTab(tab.uid, paneId);
-              } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
-                // Keyboard path to every tab action (pin/unpin, close others, ...).
-                event.preventDefault();
-                const rect = event.currentTarget.getBoundingClientRect();
-                openTabMenu(paneId, tab, tabs.length, rect.left, rect.bottom);
-              }
-            }}
-            onDragStart={(event) => {
-              if (event.target !== event.currentTarget) return;
-              startTabDrag(paneId, tab);
-              event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData("application/x-roam-tab", "tab");
-              event.stopPropagation();
-            }}
-            onDragEnd={endTabDrag}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              openTabMenu(paneId, tab, tabs.length, event.clientX, event.clientY);
-            }}
-          >
-            {icon && <TabIcon icon={icon} />}
-            <span className="roam-tab-title">{tab.title}</span>
-            <button
-              type="button"
-              className="roam-tab-action"
-              tabIndex={-1}
-              draggable={false}
-              aria-label={`${tab.pin ? "Unpin" : "Close"} ${tab.title}`}
-              title={tab.pin ? "Unpin tab" : "Close tab (Delete)"}
-              onMouseDown={(event) => event.stopPropagation()}
+    <div className="roam-tabs-strip" ref={dropArea}>
+      <div
+        ref={container}
+        className={className}
+        role="tablist"
+        data-pane-id={paneId}
+        aria-label="Open pages"
+        onScroll={updateOverflow}
+      >
+        {tabs.map((tab, index) => {
+          const active = tab.uid === activeUid;
+          const icon = resolveIcon?.({ tab: { ...tab, isBlock: !!tab.pageUid }, active, paneId });
+          const tabClassName = ["roam-tab",
+            active && "roam-tab-active",
+            tab.pin && "roam-tab-pinned",
+            drop?.caret?.uid === tab.uid && `roam-tab-drop-${drop.caret.edge}`].filter(Boolean).join(" ");
+          return (
+            <div
+              key={tab.uid}
+              data-tab-uid={tab.uid}
+              className={tabClassName}
+              role="tab"
+              tabIndex={tab.uid === rovingUid ? 0 : -1}
+              aria-selected={active}
+              aria-keyshortcuts={tab.pin ? "Shift+F10" : "Delete Shift+F10"}
+              title={tab.title}
+              draggable
+              onFocus={(event) => { if (event.target === event.currentTarget) setFocusUid(tab.uid); }}
               onClick={(event) => {
+                closeTabContextMenu();
+                if (event.shiftKey) openInSidebar(tab.uid);
+                else focusTab(tab.uid, {paneId});
+              }}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                const move = (to: number) => {
+                  event.preventDefault();
+                  focusTabElement(tabs[Math.max(0, Math.min(tabs.length - 1, to))]?.uid);
+                };
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  focusTab(tab.uid, {paneId});
+                } else if (event.key === "ArrowLeft") move(index - 1);
+                else if (event.key === "ArrowRight") move(index + 1);
+                else if (event.key === "Home") move(0);
+                else if (event.key === "End") move(tabs.length - 1);
+                else if ((event.key === "Delete" || event.key === "Backspace") && !tab.pin) {
+                  event.preventDefault();
+                  pendingFocus.current = (tabs[index + 1] || tabs[index - 1])?.uid;
+                  removeTab(tab.uid, paneId);
+                } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+                  // Keyboard path to every tab action (pin/unpin, close others, ...).
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  openTabMenu(paneId, tab, tabs.length, rect.left, rect.bottom);
+                }
+              }}
+              onDragStart={(event) => {
+                if (event.target !== event.currentTarget) return;
+                startTabDrag(paneId, tab);
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("application/x-roam-tab", "tab");
                 event.stopPropagation();
-                if (tab.pin) toggleTabPin(tab.uid, paneId);
-                else removeTab(tab.uid, paneId);
+              }}
+              onDragEnd={endTabDrag}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openTabMenu(paneId, tab, tabs.length, event.clientX, event.clientY);
               }}
             >
-              <Icon icon={tab.pin ? "pin" : "small-cross"} size={tab.pin ? 12 : 14} />
-            </button>
-          </div>
-        );
-      })}
+              {icon && <TabIcon icon={icon} />}
+              <span className="roam-tab-title">{tab.title}</span>
+              <button
+                type="button"
+                className="roam-tab-action"
+                tabIndex={-1}
+                draggable={false}
+                aria-label={`${tab.pin ? "Unpin" : "Close"} ${tab.title}`}
+                title={tab.pin ? "Unpin tab" : "Close tab (Delete)"}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (tab.pin) toggleTabPin(tab.uid, paneId);
+                  else removeTab(tab.uid, paneId);
+                }}
+              >
+                <Icon icon={tab.pin ? "pin" : "small-cross"} size={tab.pin ? 12 : 14} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <button className="roam-tabs-new" type="button" aria-label="New tab" title="New tab (Find or Create)"
+        draggable={false} onClick={() => newTabInPane(paneId)}><Icon icon="plus" size={16} /></button>
     </div>
   );
 }

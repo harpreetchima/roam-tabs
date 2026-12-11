@@ -1,4 +1,5 @@
 import React, { Fragment, useLayoutEffect, useRef } from "react";
+import { Icon } from "@blueprintjs/core";
 import ReactDOM from "react-dom/client";
 import { TabStrip } from "../extension";
 import { closePane, isAutoFocusNewTab, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
@@ -294,11 +295,13 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
           className={["rt-pane-header roam-tabs", i === 0 && "rt-pane-header-first", i === last && "rt-pane-header-last"].filter(Boolean).join(" ")}
           data-focused={pane.id === workspace.focusedPaneId} style={{gridColumn: col}} aria-label={`Pane ${i + 1}`}>
           {!native && <div className="rt-history">
-            <button aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)}>‹</button>
-            <button aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)}>›</button>
+            <button type="button" className="rm-topbar__arrow-button bp3-button bp3-minimal bp3-icon-arrow-left pointer bp3-small"
+              aria-label="Back in pane" disabled={pane.historyIndex <= 0} onClick={() => paneHistory(pane.id, -1)} />
+            <button type="button" className="rm-topbar__arrow-button bp3-button bp3-minimal bp3-icon-arrow-right pointer bp3-small"
+              aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)} />
           </div>}
           <TabStrip tabs={pane.tabs} currentTab={activeTab(pane)} paneId={pane.id} />
-          <button aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}>×</button>
+          <button type="button" className="rt-pane-close bp3-button bp3-minimal bp3-small" aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}><Icon icon="small-cross" /></button>
         </header>
         {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
         {i < last && <Splitter panes={workspace.panes} index={i} />}

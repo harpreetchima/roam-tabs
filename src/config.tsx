@@ -9,7 +9,7 @@ import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, 
   ROUTE_FIELDS, routedPane, routeTab, splitPane, stepHistory, withoutPane, withoutTab, type Pane, type SplitSide, type Workspace } from "./split/model";
 import type { LinkOpen } from "./links";
 import { forgetPositions, nativeScrollTop, releaseForPromotion, restoreNative, restoreNativeScroll } from "./split/views";
-import { isSearchResultTarget, trackSearchPicks, type SearchGesture } from "./split/search";
+import { cancelNewTabSearch, isSearchResultTarget, openNewTabSearch, trackSearchPicks, type SearchGesture } from "./split/search";
 import { globalSwitchCommandOperator, renderSwitchCommand } from "./SwitchCommand";
 import { resolveTabInsert, resolveTabMove, sameOrder, type Placement } from "./tabOrder";
 import { syncTabContextMenu } from "./contextMenu";
@@ -48,7 +48,7 @@ let flushOnStop: Promise<void> | undefined;
 // A Search selection belongs to the pane focused when it was made. Roam still routes its
 // native window first; a pick aimed at an embedded pane opens there instead, and the
 // native window is put back on the route it showed (`restoring` swallows that return).
-type SearchPick = { paneId: string; route?: string; hash: string; entry?: string; scrollTop?: number; modified: boolean; time: number };
+type SearchPick = { paneId: string; route?: string; hash: string; entry?: string; scrollTop?: number; modified: boolean; explicit: boolean; time: number };
 type Restore = {
   pick: SearchPick; key: string; hash: string; redirected: string; until: number;
   /** A return has been issued, and whether its route has been reported since. */
@@ -182,6 +182,7 @@ function renderAppForConfig() {
 function commit(next: Workspace) {
   if (!alive) return;
   if (next === state) return;
+  if (next.focusedPaneId !== state.focusedPaneId) cancelNewTabSearch();
   state = next;
   scheduleSave();
   renderAppForConfig();
@@ -387,6 +388,11 @@ export function markPane(id: string, fromFocus = false) {
     if (!fromFocus) focusHold = undefined;
   }
   if (state.focusedPaneId !== id && paneById(state, id)) commit({...state, focusedPaneId: id});
+}
+export function newTabInPane(id: string) {
+  markPane(id);
+  onSearchOther();
+  openNewTabSearch(id);
 }
 export function paneIsFocused(id: string) { return alive && state.focusedPaneId === id; }
 
@@ -666,10 +672,11 @@ export async function handleNavigation(uid: string | undefined, newTab = false) 
       resetNavigationQueue();
     }
   }
+  cancelNewTabSearch();
   const pick = takeSearchPick();
   const modified = newTab || !!pick?.modified;
-  if (pick && uid && (pick.paneId !== state.nativePaneId || (modified && !isAutoFocusNewTab()))) {
-    return routeSearch(pick, uid, modified);
+  if (pick && uid && (pick.explicit || pick.paneId !== state.nativePaneId || (modified && !isAutoFocusNewTab()))) {
+    return routeSearch(pick, uid, pick.explicit || modified);
   }
   return adoptNative(uid, modified, restoredRoute);
 }
@@ -709,29 +716,29 @@ function onSearchOther() {
   if (restoring) restoring.acted = true;
 }
 
-function onSearchPick({modified, texts}: SearchGesture) {
+function onSearchPick({modified, texts, newTabPane, blockUid}: SearchGesture) {
   clearSearchPick();
   if (restoring) restoring.acted = true;
   if (!alive) return;
   // Capture the target now: Roam can focus an editor in its native window before the
   // route event arrives.
-  const paneId = canRouteToPane(state.focusedPaneId) ? state.focusedPaneId : state.nativePaneId;
+  const paneId = newTabPane ?? (canRouteToPane(state.focusedPaneId) ? state.focusedPaneId : state.nativePaneId);
   const embedded = paneId !== state.nativePaneId;
   const keepNative = embedded || (modified && !isAutoFocusNewTab());
   const pick: SearchPick = {paneId, route: routeUid, hash: location.hash, entry: navigationApi()?.currentEntry?.key,
-    modified, time: performance.now(), scrollTop: keepNative ? nativeScrollTop() : undefined};
+    modified, explicit: !!newTabPane, time: performance.now(), scrollTop: keepNative ? nativeScrollTop() : undefined};
   searchPick = pick;
   // Choosing the page Roam already shows natively changes no route, so no route event
   // will claim the pick. Recognize that result by its title and route it here instead.
   const route = pick.route;
-  if (!embedded || !route || intent) return;
+  if ((!embedded && !newTabPane) || !route || intent) return;
   const title = pullRoute(route)?.[":node/title"];
-  if (typeof title !== "string" || !texts.includes(title)) return;
+  if (blockUid !== route && (typeof title !== "string" || !texts.includes(title))) return;
   searchTimer = setTimeout(() => {
     searchTimer = undefined;
     if (searchPick !== pick || intent || routeUid !== route) return;
     clearSearchPick();
-    void routeSearch(pick, route, modified).catch(report);
+    void routeSearch(pick, route, pick.explicit || modified).catch(report);
   }, SAME_ROUTE_MS);
 }
 
@@ -753,13 +760,13 @@ async function routeSearch(pick: SearchPick, uid: string, newTab: boolean) {
   const pane = paneById(state, pick.paneId);
   const native = pick.paneId === state.nativePaneId;
   if (!entity || !pane || (!native && !canRouteToPane(pane.id))) return adoptNative(uid, newTab);
-  const focus = !newTab || isAutoFocusNewTab();
+  const focus = pick.explicit || !newTab || isAutoFocusNewTab();
   const next = routedPane(pane, uid, entity, {newTab, auto: isAutoOpenNewTab(), focus});
   globalSwitchCommandOperator.close();
   if (next !== pane) commit(replacePane(state, next, pane.id));
   else markPane(pane.id);
   if (!native) holdFocus(pane.id);
-  restoreNativeRoute(pick, uid);
+  if (!native || !focus) restoreNativeRoute(pick, uid);
 }
 
 function holdFocus(paneId: string) {

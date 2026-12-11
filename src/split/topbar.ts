@@ -10,8 +10,9 @@ import { isSplitResizing, onSplitResizeEnd } from "./resizeState";
 
 // The single strip's `margin: 0 4px` beside Roam's controls.
 const CONTROL_GAP = 4;
-// An edge header narrower than this beside the controls moves to its own row instead.
-const MIN_HEADER_WIDTH = 140;
+// One 88px tab, 4px tablist padding, the 28px new-tab control and a 24px close button.
+const MIN_HEADER_WIDTH = 144;
+const HISTORY_WIDTH = 2 * 24;
 
 type Geometry = { left: number; right: number; z: number; twoRow: boolean };
 
@@ -88,9 +89,8 @@ function measureGeometry(grid: HTMLElement, bar: HTMLElement): Geometry {
   const sizes = tracks(grid);
   const typingInBar = bar.contains(document.activeElement) && document.activeElement?.matches("input, textarea");
   const twoRow = sizes.length < 3 ||
-    (typingInBar
-      ? current.twoRow
-      : sizes[0] - left < MIN_HEADER_WIDTH || sizes[sizes.length - 1] - right < MIN_HEADER_WIDTH);
+    (typingInBar && current.twoRow) ||
+    sizes[0] - left < MIN_HEADER_WIDTH || sizes[sizes.length - 1] - right < MIN_HEADER_WIDTH + HISTORY_WIDTH;
   return { left, right, z: stackLevel(grid, bar), twoRow };
 }
 

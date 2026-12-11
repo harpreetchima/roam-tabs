@@ -115,7 +115,7 @@ export function startTabDrag(paneId: string, tab: Tab) {
     event.stopImmediatePropagation();
     if (event.type === "dragenter") return;
     const target = event.target instanceof Element ? event.target : undefined;
-    const strip = target?.closest(".roam-tabs-container");
+    const strip = target?.closest(".roam-tabs-strip");
     const handleStrip = strip && stripDropHandlers.get(strip);
     try {
       if (event.type === "dragleave" || handleStrip) {

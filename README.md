@@ -7,6 +7,7 @@ Browser-style tabs and split panes for Roam Research, integrated directly into R
 ## What's Different in This Fork
 
 - **Single-Row Topbar Integration:** Tabs sit inline inside Roam's topbar between the left navigation controls (`← →` / sidebar toggle) and the right-side icons — no second toolbar row eating vertical space.
+- **New tab (+)** opens Roam’s Find or Create in the chosen pane. Select a page or block to focus its tab there. This also works with Auto Mode and Auto-Focus New Tabs turned off.
 - **File Tabs:** Each tab has rounded top corners and a thin border. Inactive tabs have a muted fill and sit above the topbar’s bottom line. The active tab opens into the page canvas.
 - **Automatic Theme Adaptation:** Reads live topbar and page surfaces alongside Roam Studio CSS variables and inherits your graph's typography, updating automatically across theme and light/dark switches (with clean fallbacks in default Roam). You can optionally override `--roam-tabs-hairline` in custom CSS to strengthen or soften tab borders.
 - **Navigation and keyboard access**
@@ -34,7 +35,7 @@ View multiple pages side-by-side with independent tab strips, inspired by Obsidi
 
 - **Split a Pane:** Right-click any tab → **Split Right**, run `Roam Tabs: Split Right` from the Command Palette, or `Ctrl/Cmd + Alt + click` a link. Evenly sized panes share the available width equally when a new pane opens. After you resize panes to different widths, a split halves the selected pane’s share and keeps its neighbors’ proportions, subject to the 240 px minimum.
 - **Drag to Split:** For the first split, drop a tab in the right reading margin. This needs at least 32 px outside the article and a page width other than **Full**. With multiple panes, drop on the right of any pane, the left of any secondary pane, or directly on a divider. At full width or in a narrow margin, aim just inside the pane edge. The highlighted divider shows where the new pane will appear. A divider drop splits the pane on its left. The tab keeps its pin and block zoom. Dragging a pane’s only tab opens a copy.
-- **Native + Embedded Hybrid:** The leftmost pane is always Roam's native view (so Daily Notes, Graph Overview, All Pages, and Roam Depot stay live beside your other panes), while secondary panes render live editable Roam pages/blocks with isolated link clicks, `Ctrl/Cmd + click` and middle-click new tabs, `Ctrl/Cmd + O`, and per-pane `‹`/`›` history buttons. Your mouse's Back/Forward side buttons step the pane under the pointer (outside the panes, the focused one); over the native pane they work as browser Back/Forward.
+- **Native + Embedded Hybrid:** The leftmost pane is always Roam's native view (so Daily Notes, Graph Overview, All Pages, and Roam Depot stay live beside your other panes), while secondary panes render live editable Roam pages/blocks with isolated link clicks, `Ctrl/Cmd + click` and middle-click new tabs, `Ctrl/Cmd + O`, and per-pane Back and Forward arrow buttons. Your mouse's Back/Forward side buttons step the pane under the pointer (outside the panes, the focused one); over the native pane they work as browser Back/Forward.
 - **Search Opens in the Active Pane:** Pages and blocks chosen from Roam's Search (click or `Enter`; `Ctrl/Cmd` or Auto Mode for a new tab), including newly created pages, open in the focused pane. The native pane keeps its page or Daily Notes.
 - **Synced Page Widths:** Roam's page width setting (`small`, `medium`, `large`, `full`) and theme width rules apply uniformly across all split panes, centered to each pane's own width.
 - **Cross-Pane Drag & Resize:** Drag tabs between pane headers to reorganize (moving the last tab out closes that pane and keeps focus on the destination strip), drag vertical splitters to resize (double-click to equalize), and cycle focus via `Roam Tabs: Focus Next Pane` / `Focus Previous Pane` / `Close Current Pane`.
@@ -53,6 +54,8 @@ View multiple pages side-by-side with independent tab strips, inspired by Obsidi
 ## Browser Compatibility
 
 Uses the modern `Navigation` API (`currententrychange`) when available (Chrome, Edge, Safari, Opera) with a `hashchange`/`popstate` fallback for browsers without it.
+
+The [Roam Studio 2.8.2 compatibility audit](./ROAM-STUDIO-AUDIT.md) covers theme tokens, icon mappings and split-header behavior.
 
 ## License
 

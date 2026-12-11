@@ -45,8 +45,32 @@
   line-height: 1;
   user-select: none;
 
+  &-strip {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  &-new {
+    flex: none;
+    align-self: center;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin: 0 2px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+    &:hover { background: var(--roam-tabs-action-hover); }
+    &:focus-visible { outline: 2px solid var(--roam-tabs-accent); outline-offset: -2px; }
+  }
+
   &-container {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     display: flex;
     align-items: stretch;
@@ -354,20 +378,22 @@
     text-underline-offset: 4px;
   }
   // Only the scrolling tab list gives up width when an edge header is inset.
-  .rt-history { display: flex; flex: none; }
-  > button, .rt-history button {
-    flex: none;
-    align-self: center;
-    background: transparent;
-    color: var(--roam-tabs-fg-muted);
-    border: 0;
-    padding: 3px 5px;
-    font: inherit;
-    font-size: 17px;
-    cursor: pointer;
-    &:hover:enabled { color: var(--roam-tabs-fg); background: var(--roam-tabs-hover); }
-    &:disabled { opacity: .35; cursor: default; }
-  }
+  .rt-history { display: flex; align-items: center; flex: none; }
+  .rt-pane-close { flex: none; align-self: center; }
+  // Quattro and Things give icon-button pseudo-elements an important enabled
+  // color, even on disabled buttons. Use the actual disabled button foreground.
+  .rt-history button.rm-topbar__arrow-button.bp3-button.bp3-minimal:disabled::before { color: inherit !important; }
+}
+// Match Studio's 16px ::before carrier for native and embedded Back buttons.
+[data-rt-mirror-back] :is(.rm-topbar, .rt-history) .rm-topbar__arrow-button.bp3-icon-arrow-left::before {
+  content: "";
+  display: inline-block;
+  box-sizing: content-box;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor !important;
+  mask: var(--roam-tabs-back-mask) center / 16px 16px no-repeat content-box;
+  transform: scaleX(-1);
 }
 .rt-pane {
   grid-row: 2;
