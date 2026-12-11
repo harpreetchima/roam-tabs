@@ -2,7 +2,7 @@
 
 Browser-style tabs and side-by-side split panels for Roam Research. Tabs sit directly inside Roam's topbar so you can keep pages and zoomed blocks open without giving up vertical space, and open multiple pages next to each other whenever you need to compare, reference, or draft across notes.
 
-![Zoomed-in view of pill tabs and the new-tab button in Roam's topbar](screenshots/tabs-topbar.png)
+![Zoomed-in view of pill tabs and the new-tab button in Roam's topbar](https://github.com/harpreetchima/roam-tabs-and-panels/raw/main/screenshots/tabs-topbar.png)
 
 ## What to Expect
 
@@ -32,7 +32,7 @@ Browser-style tabs and side-by-side split panels for Roam Research. Tabs sit dir
 
 View and edit multiple pages or zoomed blocks side by side, each with its own tab strip.
 
-![Two split panels side by side in Roam Research](screenshots/split-panels.png)
+![Two split panels side by side in Roam Research](https://github.com/harpreetchima/roam-tabs-and-panels/raw/main/screenshots/split-panels.png)
 
 ### Opening and Arranging Panels
 
@@ -47,7 +47,7 @@ View and edit multiple pages or zoomed blocks side by side, each with its own ta
 
 ### Designed for Roam's Layout
 
-![Three split panels with one tab each sharing Roam's single topbar row](screenshots/three-panels.png)
+![Three split panels with one tab each sharing Roam's single topbar row](https://github.com/harpreetchima/roam-tabs-and-panels/raw/main/screenshots/three-panels.png)
 
 - **Single-row topbar headers:** Each panel's tabs sit inside Roam's topbar above its own column, automatically clearing Roam's left controls, Find or Create, agent cards, and right-side icons. Headers only drop onto a continuous second row when a narrow window or edge column leaves too little space beside Roam's controls.
 - **Independent navigation & history:** Secondary panels render live, editable Roam pages and zoomed blocks with their own `←` / `→` history buttons, `Ctrl/Cmd + O` block navigation, and link modifiers. Your mouse's Back/Forward side buttons step whichever panel the pointer is over (or the focused panel when outside).
@@ -58,15 +58,15 @@ View and edit multiple pages or zoomed blocks side by side, each with its own ta
 
 ## Installation
 
-> **Upgrading from the original Roam Tabs?** Disable or uninstall the original **Roam Tabs** extension from Roam Depot before enabling **Tabs and Panels** so the two do not conflict.
+> **Changing over from Roam Tabs?** Disable or uninstall **Roam Tabs** before enabling **Tabs and Panels** so the two do not conflict. Open tabs and settings do not carry over.
 
 ### Roam Depot
 
-Once published in Roam Depot, open **Settings → Roam Depot**, search for **Tabs and Panels**, and click **Install**.
+Open **Settings → Roam Depot**, search for **Tabs and Panels**, and click **Install**.
 
-### Try It Now (Remote Developer Extension)
+### Latest Build (Remote Developer Extension)
 
-You can load the latest release directly in Roam right away:
+To try changes before they reach Roam Depot, load the latest build from `main`:
 
 1. Open **Settings → Roam Depot → Developer Extensions** in Roam Research.
 2. Under **Remote Extensions**, add this URL:
@@ -115,6 +115,6 @@ Tabs and Panels adapts automatically to default Roam, Roam Studio, Omarchy, and 
 
 ## Credits and License
 
-Originally forked from [Roam Tabs](https://github.com/dive2Pro/roam-tabs) by `dive2Pro` (MIT) — thank you for building the foundation this extension grew from.
+Originally forked from [Roam Tabs](https://github.com/dawushi97/roam-tabs) (MIT) — thank you for building the foundation this extension grew from.
 
-See [CHANGELOG.md](./CHANGELOG.md) for release notes and [LICENSE](./LICENSE) for the MIT license.
+See [CHANGELOG.md](https://github.com/harpreetchima/roam-tabs-and-panels/blob/main/CHANGELOG.md) for release notes and [LICENSE](https://github.com/harpreetchima/roam-tabs-and-panels/blob/main/LICENSE) for the MIT license.

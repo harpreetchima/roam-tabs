@@ -6,3 +6,6 @@ extension.js
 extension.css
 extension.js.map
 build/
+# Local-only notes (not shipped)
+LOCAL-DEVELOPMENT.md
+ROAM-STUDIO-AUDIT.md
