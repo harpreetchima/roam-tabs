@@ -1,7 +1,8 @@
 import React, { Fragment, useLayoutEffect, useRef } from "react";
 import ReactDOM from "react-dom/client";
 import { TabStrip } from "../extension";
-import { closePane, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
+import { closePane, isAutoFocusNewTab, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
+import { linkElement, linkOpenFor } from "../links";
 import { activeTab, type Pane, type Workspace } from "./model";
 import { attachView, checkpointViews } from "./views";
 import { closeTabContextMenu } from "../contextMenu";
@@ -53,6 +54,7 @@ export function focusPaneElement(id: string) {
 // keeps the focused pane, which is where its selection opens.
 function focusFromEvent(event: Event) {
   if (!visible || !(event.target instanceof Element)) return;
+  if (event instanceof PointerEvent && !isAutoFocusNewTab() && linkOpenFor(event) === "tab" && linkElement(event.target)) return;
   const fromFocus = event.type === "focusin";
   const pane = event.target.closest<HTMLElement>(".rt-pane, .rt-pane-header");
   if (pane && host?.contains(pane)) markPane(pane.dataset.paneId, fromFocus);

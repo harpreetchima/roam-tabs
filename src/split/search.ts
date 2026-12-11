@@ -11,6 +11,7 @@ const SURFACE = [
 // Inputs and menus that belong to a pane, a sidebar or Roam Tabs itself are never global search.
 const OWNED = ".roam-body-main, .rt-pane, .rt-pane-header, .roam-tabs, .roam-tabs-switch-omnibar, #right-sidebar";
 const ITEM = '.bp3-menu-item, [role="option"], [class*="list-item"], li';
+export const SEARCH_ROW = ".rm-find-or-create__menu .bp3-menu-item";
 const SIDEBAR_LINK = ".starred-pages .page, a[href], [data-link-uid], [data-link-title], [data-tag]";
 const ACTIVE = '.bp3-menu-item.bp3-active, [role="option"][aria-selected="true"], [class*="list-item"].bp3-active';
 const MODIFIERS = new Set(["Control", "Meta", "Shift", "Alt"]);
@@ -29,12 +30,34 @@ function inResults(el: Element) {
   return surface(el) || (!!el.closest(".bp3-portal") && !el.closest(OWNED));
 }
 
+// The sibling <sup> is a reference count, not part of the page title.
+export function searchPageTitle(item: Element) {
+  return item.querySelector(".rm-find-or-create-row__title > span")?.textContent;
+}
+
+// Roam's block results expose only a snippet in the DOM. Its React list key
+// contains the exact UID, including for results with identical text. Limit the
+// lookup to this row; if Roam changes the key, let its native selection run.
+export function searchBlockUid(item: HTMLElement): string | undefined {
+  if (!item.querySelector(".rm-find-or-create-row--block")) return;
+  const property = Object.keys(item).find(key => key.startsWith("__reactFiber$"));
+  if (!property) return;
+  const prefix = `i-${item.tabIndex}-`;
+  let fiber = (item as any)[property];
+  while (fiber && fiber.stateNode !== item.parentElement) {
+    if (typeof fiber.key === "string" && fiber.key.startsWith(prefix)) return fiber.key.slice(prefix.length);
+    fiber = fiber.return;
+  }
+}
+
 function texts(item: Element | null | undefined) {
   if (!item) return [];
   // Block search results carry a body preview beneath the page title; matching only
   // page-only items (whole-item text or explicit title node without a block preview)
   // prevents a slow block navigation from misfiring as a same-page match.
-  if (item.querySelector(".rm-search-list-item, .rm-search-list-item-title")) return [];
+  const title = searchPageTitle(item);
+  if (title) return [title];
+  if (item.querySelector(".rm-search-list-item, .rm-search-list-item-title, .rm-find-or-create-row--block")) return [];
   const text = item.textContent?.trim();
   return text && text.length <= 1000 ? [text] : [];
 }
@@ -57,6 +80,17 @@ export type SearchGesture = { modified: boolean; texts: string[] };
  * cannot claim a later route. `texts` holds the chosen result's visible text.
  */
 export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOther: () => void): () => void {
+  // If the link router couldn't identify a block row, ask Roam to open it
+  // and let the existing search-route handler consume its exact UID.
+  const middle = (event: MouseEvent) => {
+    if (event.button !== 1 || event.shiftKey || !(event.target instanceof Element) || !isSearchResultTarget(event.target)) return;
+    const item = event.target.closest<HTMLElement>(ITEM);
+    if (!item?.querySelector(".rm-find-or-create-row--block")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    onPick({modified: true, texts: []});
+    item.click();
+  };
   const pointer = (event: PointerEvent) => {
     if (!(event.target instanceof Element)) return;
     if (searching() && inResults(event.target)) {
@@ -88,9 +122,11 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
     onPick({modified: event.ctrlKey || event.metaKey, texts: texts(item)});
   };
   document.addEventListener("pointerdown", pointer, true);
+  document.addEventListener("auxclick", middle, true);
   document.addEventListener("keydown", key, true);
   return () => {
     document.removeEventListener("pointerdown", pointer, true);
+    document.removeEventListener("auxclick", middle, true);
     document.removeEventListener("keydown", key, true);
   };
 }

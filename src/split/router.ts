@@ -1,4 +1,5 @@
 import { attachLinkRouter, pageUid, type LinkOpen } from "../links";
+import { isAutoFocusNewTab } from "../config";
 
 function editorLink(editor: HTMLTextAreaElement) {
   const caret = editor.selectionStart;
@@ -16,6 +17,7 @@ function editorLink(editor: HTMLTextAreaElement) {
 export function attachPaneRouter(root: HTMLElement, currentView: () => string, navigate: (uid: string, how: LinkOpen) => void) {
   let recent: {time: number; target: EventTarget} | undefined;
   const stopLinks = attachLinkRouter(root, {
+    focusNewTabs: isAutoFocusNewTab,
     accepts: item => root.contains(item),
     // Only a zoomed block's own breadcrumb maps onto the pane's view.
     zoomedUid: path => path.closest(".rm-api-render--block") ? currentView() : undefined,

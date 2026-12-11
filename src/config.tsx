@@ -476,7 +476,7 @@ export function openNativeLink(uid: string, how: LinkOpen, target?: Element) {
   const paneId = (fromSearch || fromSidebar) ? commandPane().id : state.nativePaneId;
   const handled = openLink(paneId, uid, how, false);
   // Dismiss the search box when we intercepted a Search result directly.
-  if (handled && fromSearch && document.activeElement instanceof HTMLElement) {
+  if (handled && fromSearch && (how !== "tab" || isAutoFocusNewTab()) && document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
   return handled;
@@ -516,7 +516,7 @@ function openLink(id: string, uid: string, how: LinkOpen, swallowOnMiss: boolean
     openTarget(selected(next)?.blockUid);
   } else if (next !== pane) {
     // Background tabs leave Roam's main window and the pane's view where they are.
-    commit(replacePane(state, next, id));
+    commit(replacePane(state, next, focus ? id : state.focusedPaneId));
   }
   return true;
 }
