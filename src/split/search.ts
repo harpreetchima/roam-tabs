@@ -116,12 +116,20 @@ export type SearchGesture = { modified: boolean; texts: string[]; newTabPane?: s
  * cannot claim a later route. `texts` holds the chosen result's visible text.
  */
 export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOther: () => void): () => void {
+  let pendingMiddle: HTMLElement | undefined;
+  let middleRelease: ReturnType<typeof setTimeout> | undefined;
+  const resetMiddle = () => {
+    pendingMiddle = undefined;
+    clearTimeout(middleRelease);
+  };
   // If the link router couldn't identify a block row, ask Roam to open it
   // and let the existing search-route handler consume its exact UID.
   const middle = (event: MouseEvent) => {
-    if (event.button !== 1 || event.shiftKey || !(event.target instanceof Element) || !isSearchResultTarget(event.target)) return;
-    const item = event.target.closest<HTMLElement>(ITEM);
-    if (!item || (!isNewTabSearchRow(item) && !item.querySelector(".rm-find-or-create-row--block"))) return;
+    if (event.button !== 1) return;
+    const item = pendingMiddle;
+    resetMiddle();
+    if (!item || event.shiftKey || !(event.target instanceof Element) ||
+        !item.contains(event.target) || !isSearchResultTarget(event.target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!newTabSearch) onPick({modified: true, texts: []});
@@ -140,9 +148,26 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
   // Roam commits these rows on click, after mousedown would move focus to the li.
   // Keep the input (and its popover) alive until the actual selection or cancellation.
   const down = (event: MouseEvent) => {
-    if (event.button <= 1 && event.target instanceof Element && isNewTabSearchRow(event.target)) {
-      event.preventDefault();
-    }
+    resetMiddle();
+    if (!(event.target instanceof Element)) return;
+    const explicit = isNewTabSearchRow(event.target);
+    if (event.button === 0 && explicit) event.preventDefault();
+    if (event.button !== 1 || event.shiftKey || !isSearchResultTarget(event.target)) return;
+    const item = event.target.closest<HTMLElement>(ITEM);
+    if (!item || (!explicit && !item.querySelector(".rm-find-or-create-row--block"))) return;
+    event.preventDefault();
+    pendingMiddle = item;
+  };
+  const up = (event: MouseEvent) => {
+    if (event.button !== 1 || !pendingMiddle) return;
+    // Suppress primary-selection paste even when the pointer left the row.
+    event.preventDefault();
+    if (!(event.target instanceof Node) || !pendingMiddle.contains(event.target)) resetMiddle();
+    else middleRelease = setTimeout(resetMiddle);
+  };
+  const cancel = () => {
+    resetMiddle();
+    cancelNewTabSearch();
   };
   const pickNewTab = (item: HTMLElement, modified: boolean) => {
     const paneId = newTabSearch.paneId;
@@ -181,6 +206,7 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
     onOther();
   };
   const key = (event: KeyboardEvent) => {
+    resetMiddle();
     if (MODIFIERS.has(event.key)) return;
     if (event.key === "Escape") { cancelNewTabSearch(); onOther(); return; }
     const target = event.target instanceof Element ? event.target : null;
@@ -198,15 +224,16 @@ export function trackSearchPicks(onPick: (gesture: SearchGesture) => void, onOth
   const capture = {capture: true, signal: scope.signal};
   document.addEventListener("focusin", focusIn, capture);
   document.addEventListener("focusout", focusOut, capture);
-  document.addEventListener("mousedown", down, capture);
+  window.addEventListener("mousedown", down, capture);
+  window.addEventListener("mouseup", up, capture);
   document.addEventListener("click", click, capture);
-  window.addEventListener("blur", cancelNewTabSearch, {signal: scope.signal});
-  window.addEventListener("dragstart", cancelNewTabSearch, capture);
+  window.addEventListener("blur", cancel, {signal: scope.signal});
+  window.addEventListener("dragstart", cancel, capture);
   document.addEventListener("pointerdown", pointer, capture);
   document.addEventListener("auxclick", middle, capture);
   document.addEventListener("keydown", key, capture);
   return () => {
     scope.abort();
-    cancelNewTabSearch();
+    cancel();
   };
 }

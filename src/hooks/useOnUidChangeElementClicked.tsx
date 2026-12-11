@@ -1,4 +1,4 @@
-import { attachLinkRouter, isPageUid, ZOOM_PATH_SELECTOR, type LinkOpen } from "../links";
+import { attachLinkRouter, BLOCK_BULLET_SELECTOR, isPageUid, ZOOM_PATH_SELECTOR, type LinkOpen } from "../links";
 import { isNewTabSearchRow } from "../split/search";
 import { isAutoFocusNewTab } from "../config";
 
@@ -14,7 +14,7 @@ export const NAVIGATION_TARGET_SELECTOR = [
   ".rm-ref-page-view-title",
   ".rm-zoom-item",
   ".rm-pages-title-text",
-  ".rm-bullet",
+  BLOCK_BULLET_SELECTOR,
   ".controls",
   ".rm-block__controls",
   ".starred-pages .page",

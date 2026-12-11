@@ -55,7 +55,10 @@ export function focusPaneElement(id: string) {
 // keeps the focused pane, which is where its selection opens.
 function focusFromEvent(event: Event) {
   if (!visible || !(event.target instanceof Element)) return;
-  if (event instanceof PointerEvent && !isAutoFocusNewTab() && linkOpenFor(event) === "tab" && linkElement(event.target)) return;
+  if (event instanceof PointerEvent) {
+    if (event.button === 1 && event.target.closest('[role="tab"][data-tab-uid]')) return;
+    if (!isAutoFocusNewTab() && linkOpenFor(event) === "tab" && linkElement(event.target, event.button === 1)) return;
+  }
   const fromFocus = event.type === "focusin";
   const pane = event.target.closest<HTMLElement>(".rt-pane, .rt-pane-header");
   if (pane && host?.contains(pane)) markPane(pane.dataset.paneId, fromFocus);

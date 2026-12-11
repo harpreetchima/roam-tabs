@@ -6,13 +6,19 @@ import { SEARCH_ROW, searchBlockUid, searchPageTitle } from "./split/search";
 /** Where a link opens: the clicked tab, a new tab in the same pane, or a new pane. */
 export type LinkOpen = "current" | "tab" | "panel";
 
+export const BLOCK_BULLET_SELECTOR = ".rm-bullet, .simple-bullet-outer";
+const BLOCK_CONTROLS = ".rm-block__controls, .controls";
+const BLOCK_LINK = `${BLOCK_BULLET_SELECTOR}, ${BLOCK_CONTROLS}`;
+const BLOCK_ROW = ".rm-block-main, .rm-block__self";
+const BLOCK_CONTAINER = ".roam-block-container[data-block-uid], .rm-block[data-block-uid]";
+
 // Page refs nest a `.rm-page-ref` inside a `[data-link-title][data-link-uid]` span;
 // tags carry `data-tag` themselves.
 const LINK_SELECTOR = [
   "[data-link-uid]",
   "[data-link-title]",
   "[data-tag]",
-  ".rm-bullet",
+  BLOCK_BULLET_SELECTOR,
   ".rm-block-ref",
   ".rm-ref-page-view-title",
   ".rm-pages-title-text",
@@ -23,10 +29,25 @@ const LINK_SELECTOR = [
 
 export const ZOOM_PATH_SELECTOR = ".rm-zoom-path, .zoom-path-view, .zoom-mentions-view";
 
-export function linkElement(target: EventTarget | null) {
+export function linkElement(target: EventTarget | null, middle = false) {
   if (!(target instanceof Element) || target.closest('textarea, input, select, [contenteditable="true"]')) return null;
   // A Search row is one target, including clicks on its breadcrumb or snippet.
-  return target.closest(SEARCH_ROW) || target.closest(LINK_SELECTOR);
+  const search = target.closest(SEARCH_ROW);
+  if (search) return search;
+  const item = target.closest(LINK_SELECTOR);
+  if (middle) {
+    if (target.closest(".block-expand, .rm-caret")) return null;
+    const controls = target.closest(BLOCK_CONTROLS);
+    // Include the bullet's gutter without taking over the separate expand caret.
+    if (controls && controls.closest(BLOCK_ROW) && (target === controls || item?.matches(BLOCK_BULLET_SELECTOR))) {
+      return controls;
+    }
+  }
+  return item;
+}
+
+function blockOwner(item: Element) {
+  return item.closest(BLOCK_CONTAINER) || item.closest(BLOCK_ROW);
 }
 
 /** The UID of the view a breadcrumb path belongs to, when that is known. */
@@ -75,10 +96,10 @@ export function linkUid(item: Element, explicit: boolean, zoomedUid: ZoomedUid):
   if (item.hasAttribute("data-link-uid")) return item.getAttribute("data-link-uid") || undefined;
   if (item.hasAttribute("data-link-title")) return pageUid(item.getAttribute("data-link-title"));
   if (item.hasAttribute("data-tag")) return pageUid(item.getAttribute("data-tag"));
-  if (item.matches(".rm-bullet")) {
-    const uid = item.closest<HTMLElement>(".roam-block-container[data-block-uid]")?.dataset.blockUid;
+  if (item.matches(BLOCK_LINK)) {
+    const uid = item.closest(BLOCK_CONTAINER)?.getAttribute("data-block-uid");
     if (uid) return uid;
-    const id = item.closest(".rm-block-main")?.querySelector('[id^="block-input-"]')?.id;
+    const id = item.closest(BLOCK_ROW)?.querySelector('[id^="block-input-"]')?.id;
     return id?.slice(-9);
   }
   if (item.matches(".rm-block-ref")) return explicit ? item.getAttribute("data-uid") || undefined : undefined;
@@ -123,10 +144,11 @@ export type LinkRouterOptions = {
  * Bullets and breadcrumbs start drags on a primary mousedown, so they open on click,
  * as does keyboard activation, which sends a click alone. A middle press is stopped
  * on mousedown only on a resolvable link, which leaves autoscroll everywhere else.
+ * Blocks open on mouseup so a replaced bullet or missing auxclick cannot lose the press.
  */
 export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions) {
   let consumed: number | undefined;
-  let pendingMiddle: { item: Element; uid: string } | undefined;
+  let pendingMiddle: { item: Element; uid: string; block?: Element | null } | undefined;
   let release: ReturnType<typeof setTimeout> | undefined;
   const stop = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
   const forget = () => { consumed = undefined; pendingMiddle = undefined; clearTimeout(release); };
@@ -134,30 +156,32 @@ export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions
     if (e.type === "mousedown") forget();
     else if (consumed === e.button) { forget(); stop(e); return; }
     if (e.type === "auxclick" && e.button === 1 && pendingMiddle) {
-      const { item, uid } = pendingMiddle;
+      const { item, uid, block } = pendingMiddle;
       forget();
-      if (e.target instanceof Element && item.contains(e.target) && !options.open(uid, "tab", item)) return;
+      if (block === undefined && e.target instanceof Element && item.contains(e.target) &&
+        !options.open(uid, "tab", item)) return;
       stop(e);
       return;
     }
     const how = linkOpenFor(e);
     if (!how) return;
-    const item = linkElement(e.target);
+    const item = linkElement(e.target, e.button === 1);
     if (!item || !options.accepts(item, how)) return;
+    if (e.type === "auxclick" && item.matches(BLOCK_LINK)) return;
     const uid = linkUid(item, how !== "current", options.zoomedUid);
     if (!uid) return;
     // Bullets, breadcrumbs and left-sidebar shortcuts can start drags on primary
     // mousedown, so open them on click instead.
     if (e.type === "mousedown" && e.button === 0 &&
-      (item.matches(".rm-bullet, .rm-zoom-item") || !!item.closest(".roam-sidebar-container"))) {
+      (item.matches(`${BLOCK_BULLET_SELECTOR}, .rm-zoom-item`) || !!item.closest(".roam-sidebar-container"))) {
       // The tab opens on click. Keep keyboard focus in the editor for a background open.
       if (how === "tab" && !options.focusNewTabs()) e.preventDefault();
       return;
     }
-    // Middle-click stops autoscroll on mousedown, then opens on auxclick only if released on the link.
+    // Middle-click stops autoscroll on mousedown and opens only on a matching release.
     if (e.type === "mousedown" && e.button === 1) {
       stop(e);
-      pendingMiddle = { item, uid };
+      pendingMiddle = { item, uid, block: item.matches(BLOCK_LINK) ? blockOwner(item) : undefined };
       return;
     }
     if (!options.open(uid, how, item)) return;
@@ -169,17 +193,32 @@ export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions
   const up = (e: MouseEvent) => {
     // Linux pastes the primary selection into the focused editor or Search input
     // on mouseup, even after the link's middle mousedown was canceled.
-    if (e.button === 1 && pendingMiddle) e.preventDefault();
+    if (e.button === 1 && pendingMiddle) {
+      e.preventDefault();
+      const { item, uid, block } = pendingMiddle;
+      if (block !== undefined) {
+        pendingMiddle = undefined;
+        consumed = e.button;
+        const released = linkElement(e.target, true);
+        if (released?.matches(BLOCK_LINK) && options.accepts(released, "tab") &&
+          (released === item || (block && blockOwner(released) === block)) &&
+          linkUid(released, true, options.zoomedUid) === uid) {
+          options.open(uid, "tab", released);
+        }
+      }
+    }
     if (consumed !== undefined || pendingMiddle) { clearTimeout(release); release = setTimeout(forget); }
   };
   const types = ["mousedown", "click", "auxclick"] as const;
   types.forEach(type => target.addEventListener(type, press, true));
-  target.addEventListener("mouseup", up, true);
-  target.addEventListener("keydown", forget, true);
+  window.addEventListener("mouseup", up, true);
+  window.addEventListener("keydown", forget, true);
+  window.addEventListener("blur", forget);
   return () => {
     forget();
     types.forEach(type => target.removeEventListener(type, press, true));
-    target.removeEventListener("mouseup", up, true);
-    target.removeEventListener("keydown", forget, true);
+    window.removeEventListener("mouseup", up, true);
+    window.removeEventListener("keydown", forget, true);
+    window.removeEventListener("blur", forget);
   };
 }
