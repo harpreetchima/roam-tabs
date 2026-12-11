@@ -9,6 +9,7 @@ import { isSplitResizing, setSplitResizing } from "./resizeState";
 import { trackPaneWidth } from "./widthSync";
 import { applyTopbar, paneTracks, scheduleTopbarSync, syncTopbar, unwatchTopbar, watchTopbar } from "./topbar";
 import { trackMouseHistory } from "./mouseHistory";
+import { endTabDrag } from "./edgeDrop";
 
 const MIN_WIDTH = 240;
 const GUTTER = 6;
@@ -323,7 +324,10 @@ function paint() {
   if (!root || !main) return;
   const wasVisible = visible;
   const wide = isWide();
-  if (wide !== visible) closeTabContextMenu();
+  if (wide !== visible) {
+    endTabDrag();
+    closeTabContextMenu();
+  }
   if (!wide) cancelActiveDrag?.();
   if (visible && !wide) checkpointViews();
   visible = wide;
@@ -345,6 +349,7 @@ function paint() {
 }
 
 export function disposeSplit() {
+  endTabDrag();
   cancelActiveDrag?.();
   if (visible) checkpointViews();
   visible = false;

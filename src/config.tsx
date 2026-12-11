@@ -6,7 +6,7 @@ import type { RoamExtensionAPI } from "roam-types";
 import { renderHorizontalApp } from "./extension";
 import { renderSplit, focusPaneElement, panesFit, splitVisible } from "./split/Layout";
 import { activeTab as selected, paneById, mirror, normalizeWorkspace, remember, replacePane,
-  ROUTE_FIELDS, routedPane, routeTab, splitPane, stepHistory, withoutPane, type Pane, type Workspace } from "./split/model";
+  ROUTE_FIELDS, routedPane, routeTab, splitPane, stepHistory, withoutPane, withoutTab, type Pane, type SplitSide, type Workspace } from "./split/model";
 import type { LinkOpen } from "./links";
 import { forgetPositions, nativeScrollTop, releaseForPromotion, restoreNative, restoreNativeScroll } from "./split/views";
 import { isSearchResultTarget, trackSearchPicks, type SearchGesture } from "./split/search";
@@ -417,6 +417,25 @@ function openPane(source: Pane, tab: Tab) {
   commit(next);
 }
 
+export function canSplitAtEdge() {
+  return alive && panesFit(state.panes.length + 1);
+}
+
+export function splitTabAtEdge(fromPaneId: string, uid: string, side: SplitSide) {
+  const source = paneById(state, fromPaneId);
+  const index = source?.tabs.findIndex(t => t.uid === uid) ?? -1;
+  if (index < 0 || !canSplitAtEdge()) return;
+  // Keep the source pane alive when tearing off its only tab. Pin and zoom travel with the tab.
+  const base = source.tabs.length === 1 ? state : replacePane(state, withoutTab(source, index));
+  const edge = base.panes[side === "left" ? 0 : base.panes.length - 1];
+  const next = splitPane(base, edge, source.tabs[index], side);
+  const navigate = next.activeTab?.uid !== state.activeTab?.uid;
+  if (navigate) navigationVersion++;
+  pendingPaneFocus = next.focusedPaneId;
+  commit(next);
+  if (navigate) openTarget(next.activeTab?.blockUid);
+}
+
 export function closePane(id: string) {
   if (!alive || state.panes.length < 2 || !paneById(state, id)) return;
   const next = withoutPane(state, id);
@@ -584,9 +603,8 @@ export function transferTab(fromPaneId: string, draggedUid: string, toPaneId: st
   const existing = dest.tabs.find(t => t.uid === draggedUid);
   const merged: Tab = existing ? {...existing, ...moved, pin: existing.pin || moved.pin} : {...moved};
   const nextDest = remember({...dest, tabs: resolveTabInsert(dest.tabs, merged, targetUid, placement), activeUid: merged.uid});
-  const remaining = source.tabs.filter(t => t.uid !== draggedUid);
   const destIsNative = toPaneId === state.nativePaneId;
-  if (remaining.length === 0) {
+  if (source.tabs.length === 1) {
     const promotion = fromPaneId === state.nativePaneId;
     const transfer = promotion ? releaseForPromotion(toPaneId, merged.blockUid) : undefined;
     const panes = state.panes.filter(p => p.id !== fromPaneId).map(p => p.id === toPaneId ? nextDest : p);
@@ -608,10 +626,7 @@ export function transferTab(fromPaneId: string, draggedUid: string, toPaneId: st
     return true;
   }
   const sourceActiveChanged = source.activeUid === draggedUid;
-  const nextSourceActiveUid = sourceActiveChanged ? remaining[Math.min(sourceIndex, remaining.length - 1)]?.uid : source.activeUid;
-  const nextSource = sourceActiveChanged
-    ? remember({...source, tabs: remaining, activeUid: nextSourceActiveUid})
-    : {...source, tabs: remaining};
+  const nextSource = withoutTab(source, sourceIndex);
   const sourceIsNative = fromPaneId === state.nativePaneId;
   const panes = state.panes.map(p => p.id === fromPaneId ? nextSource : p.id === toPaneId ? nextDest : p);
   const next = mirror(panes, state.nativePaneId, toPaneId);

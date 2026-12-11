@@ -12,6 +12,10 @@
 // uses RoamStudio tokens (--rs-*) with currentColor-based fallbacks for vanilla
 // Roam and other themes. Override any --roam-tabs-* token to retheme the strip.
 // ---------------------------------------------------------------------------
+.roam-tabs, .rt-edge-drop {
+  --roam-tabs-surface: var(--roam-tabs-strip-bg, var(--rs-card-background, light-dark(#ffffff, #262626)));
+  --roam-tabs-accent: var(--rs-accent, var(--omarchy-role-accent, var(--primary-color, #2d72d2)));
+}
 .roam-tabs {
   --roam-tabs-inset: 7px;
   --roam-tabs-radius: 7px;
@@ -19,14 +23,12 @@
   --roam-tabs-max-width: 220px;
   --roam-tabs-min-width: 88px;
   --roam-tabs-hairline: var(--rs-card-ring, color-mix(in srgb, currentColor 16%, transparent));
-  --roam-tabs-surface: var(--roam-tabs-strip-bg, var(--rs-card-background, light-dark(#ffffff, #262626)));
   --roam-tabs-canvas: var(--roam-tabs-canvas-bg, var(--rs-main-background, Canvas));
   --roam-tabs-fg: currentColor;
   --roam-tabs-fg-muted: var(--rs-text-muted, color-mix(in srgb, currentColor 62%, transparent));
   --roam-tabs-muted: color-mix(in srgb, var(--roam-tabs-surface) 86%, currentColor);
   --roam-tabs-hover: color-mix(in srgb, var(--roam-tabs-surface) 82%, currentColor);
   --roam-tabs-action-hover: color-mix(in srgb, currentColor 12%, transparent);
-  --roam-tabs-accent: var(--rs-accent, var(--omarchy-role-accent, var(--primary-color, #2d72d2)));
 
   // Flexible middle of the topbar: grows into free space, never claims space
   // from Roam's controls (basis 0, min-width 0), and fills the full bar height
@@ -80,8 +82,19 @@
   }
 }
 
-.bp3-dark .roam-tabs {
+.bp3-dark .roam-tabs, .bp3-dark .rt-edge-drop {
   color-scheme: dark;
+}
+
+.rt-edge-drop {
+  position: absolute;
+  pointer-events: none;
+  z-index: 10;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--roam-tabs-accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--roam-tabs-accent) 65%, var(--roam-tabs-surface));
+  &[data-side="left"] { border-right: 3px solid var(--roam-tabs-accent); }
+  &[data-side="right"] { border-left: 3px solid var(--roam-tabs-accent); }
 }
 
 // A real bottom border (even transparent) keeps flex children a pixel above

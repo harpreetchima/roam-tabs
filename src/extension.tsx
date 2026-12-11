@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "./style.less";
 import { Icon, MenuItem, Menu, MenuDivider } from "@blueprintjs/core";
@@ -19,13 +19,13 @@ import { TabIcon, type TabIconResolver } from "./TabIcon";
 import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
 import { insertionCaret, resolveTabInsert, resolveTabMove, type Placement } from "./tabOrder";
 import { isSplitResizing, onSplitResizeEnd } from "./split/resizeState";
+import { activeTabDrag, endTabDrag, startTabDrag } from "./split/edgeDrop";
 
 let root: ReactDOM.Root | null = null;
 let el: HTMLElement | null = null;
 let themeObserver: MutationObserver | null = null;
 let themeQuery: MediaQueryList | null = null;
 let themeFrame = 0;
-let activeTabDrag: { paneId: string; tab: Tab } | undefined;
 
 // The strip borrows Roam's own surfaces so it reads as part of the topbar and the
 // active tab merges into the page. Themes (RoamStudio included) resolve these through
@@ -139,7 +139,7 @@ function unwatchTopbar() {
 }
 
 export function disposeHorizontalApp() {
-  activeTabDrag = undefined;
+  endTabDrag();
   closeTabContextMenu();
   unwatchTheme();
   unwatchTopbar();
@@ -218,10 +218,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
 
   useEffect(() => { if (activeUid) setFocusUid(activeUid); }, [activeUid]);
 
-  const finishDrag = () => {
-    activeTabDrag = undefined;
-    setDrop(undefined);
-  };
+  const clearDrop = useCallback(() => setDrop(undefined), []);
 
   const focusTabElement = (uid: string | undefined) => {
     if (!uid) return;
@@ -301,6 +298,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
   const indicate = (targetUid?: string, placement: Placement = "after") => {
     const dragged = activeTabDrag;
     if (!dragged) return;
+    dragged.controller.signal.addEventListener("abort", clearDrop, {once: true});
     if (dragged.paneId === paneId) {
       if (!targetUid) {
         if (drop) setDrop(undefined);
@@ -333,7 +331,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
     } else {
       transferTab(dragged.paneId, dragged.tab.uid, paneId, targetUid, placement);
     }
-    finishDrag();
+    endTabDrag();
   };
 
   const className = ["roam-tabs-container",
@@ -356,7 +354,8 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
         indicate(undefined, "after");
       }}
       onDrop={(event) => {
-        if (!activeTabDrag || activeTabDrag.paneId === paneId) return;
+        if (!activeTabDrag) return;
+        if (activeTabDrag.paneId === paneId) { endTabDrag(); return; }
         event.preventDefault();
         event.stopPropagation();
         commitDrop(undefined, "after");
@@ -416,7 +415,8 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
               }
             }}
             onDragStart={(event) => {
-              activeTabDrag = { paneId, tab };
+              if (event.target !== event.currentTarget) return;
+              startTabDrag(paneId, tab);
               event.dataTransfer.effectAllowed = "move";
               event.dataTransfer.setData("text/plain", tab.uid);
               event.stopPropagation();
@@ -438,7 +438,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
                 : event.clientX < rect.left + rect.width / 2 ? "before" : "after";
               commitDrop(tab.uid, placement);
             }}
-            onDragEnd={finishDrag}
+            onDragEnd={endTabDrag}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
