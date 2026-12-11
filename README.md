@@ -7,7 +7,7 @@ Browser-style tabs and stack mode for Roam Research, integrated directly into Ro
 ## What's Different in This Fork
 
 - **Single-Row Topbar Integration:** Tabs sit inline inside Roam's topbar between the left navigation controls (`← →` / sidebar toggle) and the right-side icons — no second toolbar row eating vertical space.
-- **Connected Browser-Tab Styling:** The active tab uses your page background with rounded top corners and concave bottom joins that merge seamlessly into the editor canvas. Inactive tabs sit flat on the topbar surface with subtle hairline dividers, muted titles, and hover close controls.
+- **File Tabs:** Each tab has rounded top corners and a thin border. Inactive tabs have a muted fill and sit above the topbar’s bottom line. The active tab opens into the page canvas.
 - **Automatic Theme Adaptation:** Reads live topbar and page surfaces alongside Roam Studio CSS variables and inherits your graph's typography, updating automatically across theme and light/dark switches (with clean fallbacks in default Roam). You can optionally override `--roam-tabs-hairline` in custom CSS to strengthen or soften tab borders.
 - **Stability & Stack Mode Performance:**
   - Offscreen, covered, and folded pages in Stack Mode release their native Roam views while keeping scroll position and block zoom intact (protecting any actively edited block until editing ends).
