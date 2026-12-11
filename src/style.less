@@ -29,6 +29,9 @@
   --roam-tabs-muted: color-mix(in srgb, var(--roam-tabs-surface) 86%, currentColor);
   --roam-tabs-hover: color-mix(in srgb, var(--roam-tabs-surface) 82%, currentColor);
   --roam-tabs-action-hover: color-mix(in srgb, currentColor 12%, transparent);
+  // Icon controls rest in the topbar's own icon color (read from a native control by
+  // extension.tsx), not in the darker text color, and brighten to it on hover.
+  --roam-tabs-icon: var(--roam-tabs-icon-color, var(--roam-tabs-fg-muted));
 
   // Flexible middle of the topbar: grows into free space, never claims space
   // from Roam's controls (basis 0, min-width 0), and fills the full bar height
@@ -51,22 +54,34 @@
     min-width: 0;
   }
 
-  &-new {
+  // + and pane close: a 24px circle around a 16px glyph, the box and glyph size of
+  // Roam's own topbar buttons. Plain buttons, so no theme's .bp3-button icon rule (e.g.
+  // Quattro's brighter dark-mode child icon) applies; the icon set still masks the
+  // .bp3-icon inside. Nested (two classes) to outrank Roam's `.bp3-dark button` color.
+  .roam-tabs-icon-button {
     flex: none;
     align-self: center;
     display: grid;
     place-items: center;
+    box-sizing: border-box;
     width: 24px;
     height: 24px;
-    margin: 0 2px;
+    margin: 0;
     padding: 0;
     border: 0;
     border-radius: 50%;
-    color: inherit;
+    color: var(--roam-tabs-icon);
     background: transparent;
     cursor: pointer;
+    transition: color 120ms ease, background-color 120ms ease;
+    > .bp3-icon { color: inherit; }
+    &:hover, &:focus-visible { color: var(--roam-tabs-fg); }
     &:hover { background: var(--roam-tabs-action-hover); }
     &:focus-visible { outline: 2px solid var(--roam-tabs-accent); outline-offset: -2px; }
+  }
+
+  .roam-tabs-new {
+    margin: 0 2px;
   }
 
   &-container {
@@ -200,10 +215,9 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: inherit;
     cursor: pointer;
     opacity: 0;
-    transition: opacity 120ms ease, background-color 120ms ease;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 
     .bp3-icon,
     svg {
@@ -213,8 +227,14 @@
 
     &:hover {
       background-color: var(--roam-tabs-action-hover);
-      color: var(--roam-tabs-fg);
     }
+  }
+
+  // Muted like Roam's topbar icons on every tab, including the active one. Two
+  // classes outrank Roam's `.bp3-dark button` color.
+  & &-action {
+    color: var(--roam-tabs-icon);
+    &:hover { color: var(--roam-tabs-fg); }
   }
 
   &:hover &-action,
@@ -226,10 +246,12 @@
 
   // Pinned: the trailing control becomes a small accent pin (click to unpin).
   &-pinned &-action {
-    color: var(--roam-tabs-accent);
     opacity: 0.85;
+    &, &:hover { color: var(--roam-tabs-accent); }
 
-    .bp3-icon {
+    // Tilt Blueprint's pushpin only. Icon sets hide this SVG and mask the span
+    // with their own upright glyph (Lucide and Phosphor map pin to a star).
+    .bp3-icon > svg {
       transform: rotate(45deg);
     }
   }
@@ -379,7 +401,6 @@
   }
   // Only the scrolling tab list gives up width when an edge header is inset.
   .rt-history { display: flex; align-items: center; flex: none; }
-  .rt-pane-close { flex: none; align-self: center; }
   // Quattro and Things give icon-button pseudo-elements an important enabled
   // color, even on disabled buttons. Use the actual disabled button foreground.
   .rt-history button.rm-topbar__arrow-button.bp3-button.bp3-minimal:disabled::before { color: inherit !important; }
