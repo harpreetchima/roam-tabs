@@ -1,6 +1,6 @@
 {
   "name": "roam-tabs-and-panels",
-  "version": "1.0.0",
+  "version": "0.10.0",
   "description": "Browser-style topbar tabs and split panels for Roam Research. Works out of the box in default Roam, Roam Studio, and light and dark themes.",
   "author": "Harpreet Chima",
   "repository": {
