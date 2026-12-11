@@ -6,6 +6,13 @@ import type { SplitSide } from "./model";
 const MIN_MARGIN_PX = 32;
 export let activeTabDrag: {paneId: string; tab: Tab; controller: AbortController} | undefined;
 
+const stripDropHandlers = new WeakMap<Element, (event: DragEvent, target: Element) => void>();
+
+export function registerStripDropHandler(strip: Element, handle: (event: DragEvent, target: Element) => void) {
+  stripDropHandlers.set(strip, handle);
+  return () => { stripDropHandlers.delete(strip); };
+}
+
 function hoveredMargin(target: Element, x: number, y: number) {
   const pane = target.closest<HTMLElement>(".roam-body-main, .rt-pane");
   const main = pane?.closest<HTMLElement>(".roam-main");
@@ -54,8 +61,9 @@ function hoveredMargin(target: Element, x: number, y: number) {
 }
 
 export function endTabDrag() {
-  activeTabDrag?.controller.abort();
+  const drag = activeTabDrag;
   activeTabDrag = undefined;
+  drag?.controller.abort();
 }
 
 // Only TabStrip starts a session. The preview never becomes the native drop target.
@@ -67,19 +75,30 @@ export function startTabDrag(paneId: string, tab: Tab) {
   let preview: HTMLDivElement | undefined;
   function hide() { preview?.remove(); }
   function track(event: DragEvent) {
+    // Roam's file dropzone treats even an empty FileList as an import drop.
+    // Route our drag at window capture, before Roam's handlers or editor defaults.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "dragenter") return;
     const target = event.target instanceof Element ? event.target : undefined;
-    // Strip drops finish in React after this capture listener.
-    if (target?.closest(".roam-tabs-container")) { hide(); return; }
-    const zone = target && hoveredMargin(target, event.clientX, event.clientY);
-    if (zone) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-    }
-    if (event.type === "drop") {
-      endTabDrag();
-      if (zone) splitTabAtEdge(paneId, tab.uid, zone.side);
-    } else if (zone) {
+    const strip = target?.closest(".roam-tabs-container");
+    const handleStrip = strip && stripDropHandlers.get(strip);
+    try {
+      if (event.type === "dragleave" || handleStrip) {
+        // Keep shielding if the pointer leaves the window and re-enters before dragend.
+        hide();
+        if (handleStrip && target) {
+          if (event.type !== "dragleave" && event.dataTransfer) event.dataTransfer.dropEffect = "move";
+          handleStrip(event, target);
+        }
+        return;
+      }
+
+      const zone = target && hoveredMargin(target, event.clientX, event.clientY);
+      if (event.dataTransfer) event.dataTransfer.dropEffect = zone ? "move" : "none";
+      if (!zone) { hide(); return; }
+      if (event.type === "drop") { splitTabAtEdge(paneId, tab.uid, zone.side); return; }
+
       if (!preview) {
         preview = document.createElement("div");
         preview.className = "rt-edge-drop";
@@ -89,16 +108,15 @@ export function startTabDrag(paneId: string, tab: Tab) {
       Object.assign(preview.style, {left: `${zone.left}px`, top: `${zone.top}px`,
         width: `${zone.width}px`, height: `${zone.height}px`});
       if (preview.parentElement !== zone.main) zone.main.append(preview);
-    } else hide();
+    } finally {
+      if (event.type === "drop") endTabDrag();
+    }
   }
   const capture = {capture: true, signal};
+  window.addEventListener("dragenter", track, capture);
   window.addEventListener("dragover", track, capture);
   window.addEventListener("drop", track, capture);
-  window.addEventListener("dragleave", event => {
-    hide();
-    if (!event.relatedTarget && (event.target === document.documentElement || event.clientX < 0 ||
-      event.clientX >= window.innerWidth || event.clientY < 0 || event.clientY >= window.innerHeight)) endTabDrag();
-  }, capture);
+  window.addEventListener("dragleave", track, capture);
   window.addEventListener("dragend", endTabDrag, capture);
   window.addEventListener("dragstart", endTabDrag, capture);
   window.addEventListener("keydown", event => { if (event.key === "Escape") endTabDrag(); }, capture);
