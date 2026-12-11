@@ -44,7 +44,13 @@
   display: flex;
   box-sizing: border-box;
   margin: 0 4px;
-  font-size: 13px;
+  // Topbar UI type, read from the live Find or Create input by extension.tsx, so the
+  // labels match the bar's chrome rather than the page/editor font a theme may set.
+  font-family: var(--roam-tabs-font, var(--rs-font-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", sans-serif));
+  font-size: ~"clamp(12px, var(--roam-tabs-font-size, 13px), 14px)";
+  font-weight: var(--roam-tabs-font-weight, 400);
+  letter-spacing: var(--roam-tabs-letter-spacing, normal);
   line-height: 1;
   user-select: none;
 
@@ -162,7 +168,9 @@
   min-width: var(--roam-tabs-min-width);
   max-width: var(--roam-tabs-max-width);
   margin-bottom: 1px;
-  padding: 0 4px 0 11px;
+  // Bottom padding equal to the top inset centers the label and close button on the
+  // topbar's midline, level with Find or Create, +, and the icons.
+  padding: 0 4px var(--roam-tabs-inset) 11px;
   box-sizing: border-box;
   border: 1px solid var(--roam-tabs-hairline);
   border-bottom: 0;
@@ -260,7 +268,7 @@
     z-index: 1;
     margin-bottom: 0;
     // Keep the label centered at the same height as its inactive neighbors.
-    padding-bottom: 1px;
+    padding-bottom: calc(var(--roam-tabs-inset) + 1px);
     background-color: var(--roam-tabs-canvas);
     color: var(--roam-tabs-fg);
     box-shadow: none;

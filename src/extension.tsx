@@ -99,10 +99,19 @@ function syncThemeTokens() {
   const canvasStyle = canvas && getComputedStyle(canvas);
   const article = canvas?.querySelector(".roam-article");
   const icon = topbarIconColor(topbar);
+  // Tab labels are topbar chrome, so they take the UI font of Find or Create (which
+  // themes style apart from the page font), not the inherited body/editor font.
+  const search = document.querySelector<HTMLElement>("#find-or-create-input, .rm-find-or-create-wrapper .bp3-input");
+  const ui = search ? getComputedStyle(search) : undefined;
+  const tokens: [string, string | undefined][] = [
+    ["--roam-tabs-strip-bg", strip], ["--roam-tabs-canvas-bg", page], ["--roam-tabs-icon-color", icon],
+    ["--roam-tabs-font", ui?.fontFamily], ["--roam-tabs-font-size", ui?.fontSize],
+    ["--roam-tabs-font-weight", ui?.fontWeight], ["--roam-tabs-letter-spacing", ui?.letterSpacing],
+  ];
   for (const host of [el, split]) {
     if (!host) continue;
-    for (const [token, color] of [["--roam-tabs-strip-bg", strip], ["--roam-tabs-canvas-bg", page], ["--roam-tabs-icon-color", icon]]) {
-      if (color) host.style.setProperty(token, color);
+    for (const [token, value] of tokens) {
+      if (value) host.style.setProperty(token, value);
       else host.style.removeProperty(token);
     }
   }
@@ -259,11 +268,45 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
   const rovingUid = tabs.some((tab) => tab.uid === focusUid) ? focusUid
     : tabs.some((tab) => tab.uid === activeUid) ? activeUid : tabs[0]?.uid;
   const pendingFocus = useRef<string | undefined>();
+  const middlePress = useRef<AbortController>();
   const [overflow, setOverflow] = useState({ start: false, end: false });
 
   useEffect(() => { if (activeUid) setFocusUid(activeUid); }, [activeUid]);
 
   const clearDrop = useCallback(() => setDrop(undefined), []);
+
+  useLayoutEffect(() => () => {
+    middlePress.current?.abort();
+    middlePress.current = undefined;
+  }, [paneId]);
+
+  const pressToClose = (event: React.MouseEvent<HTMLDivElement>, uid: string) => {
+    if (event.button !== 1) return;
+    // Cancel autoscroll and preserve focus even on a pinned tab or its action button.
+    event.preventDefault();
+    const pressed = event.currentTarget;
+    middlePress.current?.abort();
+    const controller = new AbortController();
+    middlePress.current = controller;
+    const {signal} = controller;
+    const cancel = () => {
+      controller.abort();
+      middlePress.current = undefined;
+    };
+    const release = (up: MouseEvent) => {
+      if (up.button !== 1) return;
+      // Linux can paste the primary selection on mouseup even outside the strip.
+      up.preventDefault();
+      cancel();
+      if (up.target instanceof Node && pressed.contains(up.target) && container.current?.contains(pressed)) {
+        closeTabContextMenu();
+        removeTab(uid, paneId);
+      }
+    };
+    window.addEventListener("mouseup", release, {capture: true, signal});
+    window.addEventListener("keydown", cancel, {capture: true, signal});
+    window.addEventListener("blur", cancel, {signal});
+  };
 
   const focusTabElement = (uid: string | undefined) => {
     if (!uid) return;
@@ -433,6 +476,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
               title={tab.title}
               draggable
               onFocus={(event) => { if (event.target === event.currentTarget) setFocusUid(tab.uid); }}
+              onMouseDownCapture={(event) => pressToClose(event, tab.uid)}
               onClick={(event) => {
                 closeTabContextMenu();
                 if (event.shiftKey) openInSidebar(tab.uid);
@@ -463,6 +507,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
                 }
               }}
               onDragStart={(event) => {
+                if (middlePress.current) { event.preventDefault(); return; }
                 if (event.target !== event.currentTarget) return;
                 startTabDrag(paneId, tab);
                 event.dataTransfer.effectAllowed = "move";
