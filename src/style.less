@@ -394,10 +394,10 @@
   background: transparent;
   &.rt-pane-header-first { margin-left: var(--rt-topbar-left, 0px); }
   &.rt-pane-header-last { margin-right: var(--rt-topbar-right, 0px); }
-  &[data-focused="true"] .roam-tab-active .roam-tab-title {
-    text-decoration: underline;
-    text-decoration-color: var(--roam-tabs-accent);
-    text-underline-offset: 4px;
+  // Match Obsidian: mute the active tab label in unfocused panes rather than
+  // decorating the focused tab with an underline.
+  &[data-focused="false"] .roam-tab-active {
+    color: var(--roam-tabs-fg-muted);
   }
   // Only the scrolling tab list gives up width when an edge header is inset.
   .rt-history { display: flex; align-items: center; flex: none; }
