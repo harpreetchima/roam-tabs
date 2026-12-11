@@ -85,7 +85,8 @@ export function ClientConfig({
   };
 
   return (
-    <section className="bp3-dark">
+    // Inherit the settings dialog's light or dark mode rather than forcing dark.
+    <section>
       <MultiSelect<PageOption>
         items={filteredPages}
         itemsEqual="value"

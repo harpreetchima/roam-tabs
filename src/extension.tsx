@@ -127,6 +127,16 @@ function scheduleThemeSync() {
   if (!themeFrame) themeFrame = requestAnimationFrame(syncThemeTokens);
 }
 
+// Roam animates `.roam-main` and its wrapper with `transition: all 200ms` (Roam Studio
+// too), so the frame after a theme switch reads a background still fading between the
+// two palettes. Sample again once a color transition on the bar, the page or any of
+// their ancestors settles. Hover fades on the bar's own buttons do not contain the strip.
+function onThemeTransition(event: TransitionEvent) {
+  const target = event.target;
+  if (!el || !(target instanceof Element) || !event.propertyName.endsWith("color")) return;
+  if (target.contains(el) || target.matches(".roam-body-main")) scheduleThemeSync();
+}
+
 function watchTheme() {
   if (themeObserver) return;
   // Theme switches arrive as stylesheet swaps (RoamStudio) or class/style changes
@@ -137,6 +147,8 @@ function watchTheme() {
   themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   themeQuery = window.matchMedia("(prefers-color-scheme: dark)");
   themeQuery.addEventListener("change", scheduleThemeSync);
+  document.addEventListener("transitionend", onThemeTransition, true);
+  document.addEventListener("transitioncancel", onThemeTransition, true);
 }
 
 function unwatchTheme() {
@@ -144,6 +156,8 @@ function unwatchTheme() {
   themeObserver = null;
   themeQuery?.removeEventListener("change", scheduleThemeSync);
   themeQuery = null;
+  document.removeEventListener("transitionend", onThemeTransition, true);
+  document.removeEventListener("transitioncancel", onThemeTransition, true);
   if (themeFrame) cancelAnimationFrame(themeFrame);
   themeFrame = 0;
 }

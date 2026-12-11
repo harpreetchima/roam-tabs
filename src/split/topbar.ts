@@ -76,6 +76,8 @@ function measureGeometry(grid: HTMLElement, bar: HTMLElement): Geometry {
       continue;
     }
     if (child.classList.contains("roam-tabs")) continue;
+    // Roam's agent-run zone spans the bar's middle; it only needs room once it holds a card.
+    if (child.matches(".rm-agent-run-cards--topbar") && !child.querySelector(".rm-agent-run-card")) continue;
     const rect = child.getBoundingClientRect();
     if (!rect.width) continue;
     const position = getComputedStyle(child).position;

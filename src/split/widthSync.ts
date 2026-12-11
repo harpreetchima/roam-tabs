@@ -116,10 +116,11 @@ function measure({body, wrapper, article}: Native): Plan | undefined {
   const bodyStyle = getComputedStyle(body);
   const parentStyle = parent === body ? bodyStyle : getComputedStyle(parent);
   const wrapperStyle = getComputedStyle(wrapper);
-  const classes = Array.from(wrapper.classList)
-    .filter(name => name.startsWith(SPACING) && WIDTH_SIZES.has(name.slice(SPACING.length)))
-    .sort();
-  const sizes = classes.map(name => name.slice(SPACING.length));
+  // Every spacing class, not only the page width: Roam also marks an open sidebar
+  // (`rm-spacing--left-sidebar-open`), which collapses each block's 116px trailing
+  // separator. Without it an embedded pane wraps text that much earlier than the native one.
+  const classes = Array.from(wrapper.classList).filter(name => name.startsWith(SPACING)).sort();
+  const sizes = classes.map(name => name.slice(SPACING.length)).filter(size => WIDTH_SIZES.has(size));
   // `100%` in the wrapper's padding is its containing block: the parent's content box.
   const basis = parent.clientWidth - px(parentStyle.paddingLeft) - px(parentStyle.paddingRight);
   const left = px(wrapperStyle.paddingLeft);
@@ -128,7 +129,7 @@ function measure({body, wrapper, article}: Native): Plan | undefined {
   const centered = !sizes.includes("full") && (sizes.some(size => MEASURED.has(size)) || (symmetric && left >= 48));
   const wrapperPlan: Styles = {"padding-top": wrapperStyle.paddingTop, "padding-bottom": wrapperStyle.paddingBottom};
   if (centered) {
-    const key = classes.join(" ");
+    const key = sizes.join(" ");
     if (symmetric && left >= 0.5 && basis > left + right) {
       columns.set(key, Math.max(columns.get(key) || 0, round(basis - left - right)));
     }

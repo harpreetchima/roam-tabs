@@ -50,6 +50,10 @@
   display: flex;
   box-sizing: border-box;
   margin: 0 4px;
+  // When Roam's controls leave no room (a narrow window beside vanilla Roam's 200px
+  // Find or Create), the strip shrinks to nothing rather than spilling the + and a
+  // pinned tab under the search box. Clip, not hidden: it must never scroll.
+  overflow: clip;
   // Topbar UI type, read from the live Find or Create input by extension.tsx, so the
   // labels match the bar's chrome rather than the page/editor font a theme may set.
   font-family: var(--roam-tabs-font, var(--rs-font-ui, -apple-system, BlinkMacSystemFont,
@@ -170,6 +174,22 @@
 
   > .rm-topbar__left-spacer {
     flex: 0 0 0;
+  }
+}
+
+// Roam's own agent-run cards float centered between its left controls and the sync
+// dot, which is where the strip sits. Start their zone after the strip's +, and keep
+// room for them beside the tabs while any card is shown. Browsers without anchor
+// positioning lay the cards out in flow, beside the strip, already.
+.rm-topbar > .roam-tabs .roam-tabs-new {
+  anchor-name: --roam-tabs-end;
+}
+.roam-app .rm-topbar:has(> .rm-agent-run-cards--topbar .rm-agent-run-card) > .roam-tabs {
+  margin-right: min(240px, 25%);
+}
+@supports (justify-self: anchor-center) {
+  .roam-app .rm-topbar:has(> .roam-tabs) > .rm-agent-run-cards--topbar {
+    left: calc(anchor(--roam-tabs-end right, anchor(--rm-topbar-nav right, anchor(--rm-topbar left))) + 12px);
   }
 }
 
