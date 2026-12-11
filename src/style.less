@@ -1,19 +1,3 @@
-.roam-main {
-  position: relative;
-}
-
-.roam-app-stack {
-  .roam-tabs {
-    display: none;
-  }
-
-  .roam-stack-container {
-    display: block;
-  }
-}
-
-
-
 // ---------------------------------------------------------------------------
 // Horizontal tab strip
 //
@@ -28,6 +12,10 @@
 // uses RoamStudio tokens (--rs-*) with currentColor-based fallbacks for vanilla
 // Roam and other themes. Override any --roam-tabs-* token to retheme the strip.
 // ---------------------------------------------------------------------------
+.roam-tabs, .rt-edge-drop {
+  --roam-tabs-surface: var(--roam-tabs-strip-bg, var(--rs-card-background, light-dark(#ffffff, #262626)));
+  --roam-tabs-accent: var(--rs-accent, var(--omarchy-role-accent, var(--primary-color, #2d72d2)));
+}
 .roam-tabs {
   --roam-tabs-inset: 7px;
   --roam-tabs-radius: 7px;
@@ -35,14 +23,12 @@
   --roam-tabs-max-width: 220px;
   --roam-tabs-min-width: 88px;
   --roam-tabs-hairline: var(--rs-card-ring, color-mix(in srgb, currentColor 16%, transparent));
-  --roam-tabs-surface: var(--roam-tabs-strip-bg, var(--rs-card-background, light-dark(#ffffff, #262626)));
   --roam-tabs-canvas: var(--roam-tabs-canvas-bg, var(--rs-main-background, Canvas));
   --roam-tabs-fg: currentColor;
   --roam-tabs-fg-muted: var(--rs-text-muted, color-mix(in srgb, currentColor 62%, transparent));
   --roam-tabs-muted: color-mix(in srgb, var(--roam-tabs-surface) 86%, currentColor);
   --roam-tabs-hover: color-mix(in srgb, var(--roam-tabs-surface) 82%, currentColor);
   --roam-tabs-action-hover: color-mix(in srgb, currentColor 12%, transparent);
-  --roam-tabs-accent: var(--rs-accent, var(--omarchy-role-accent, var(--primary-color, #2d72d2)));
 
   // Flexible middle of the topbar: grows into free space, never claims space
   // from Roam's controls (basis 0, min-width 0), and fills the full bar height
@@ -96,13 +82,24 @@
   }
 }
 
-.bp3-dark .roam-tabs {
+.bp3-dark .roam-tabs, .bp3-dark .rt-edge-drop {
   color-scheme: dark;
+}
+
+.rt-edge-drop {
+  position: absolute;
+  pointer-events: none;
+  z-index: 10;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--roam-tabs-accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--roam-tabs-accent) 65%, var(--roam-tabs-surface));
+  &[data-side="left"] { border-right: 3px solid var(--roam-tabs-accent); }
+  &[data-side="right"] { border-left: 3px solid var(--roam-tabs-accent); }
 }
 
 // A real bottom border (even transparent) keeps flex children a pixel above
 // the page. Paint the baseline behind them in the last row of the topbar itself.
-.roam-app:not(.roam-app-stack) :where(.roam-main:not(.rt-split-two-row)) .rm-topbar:has(> .roam-tabs) {
+.roam-app .roam-main:where(:not(.rt-split-two-row)) .rm-topbar:has(> .roam-tabs) {
   padding-bottom: 0;
   border-bottom: 0;
   // Roam Studio's optional topbar-borders module sets box-shadow: none !important.
@@ -231,153 +228,6 @@
   }
 }
 
-.roam-stack {
-  &-container {
-    left: 0;
-    // Measured from the live .rm-topbar (stack/index.tsx); fallback for first paint.
-    top: var(--roam-stack-top, 45px);
-    right: 0;
-    bottom: 0;
-    position: absolute;
-    background-color: white;
-    z-index: 11;
-    display: none;
-    transition: opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    .roam-stack-layout-container {
-        &::-webkit-scrollbar {
-            display: none;
-          }
-    }
-    &.roam-stack-container-hide {
-      opacity: 0;
-      pointer-events: none;
-
-      // Spine buttons opt back into pointer events below; not while hidden.
-      .roam-stack-card-spine-buttons {
-        pointer-events: none;
-      }
-    }
-
-    // Applied once no editor inside is focused: no clicks, no tab stops, and
-    // nothing for assistive tech while Daily Notes (or another page) shows.
-    &.roam-stack-container-hide[inert] {
-      visibility: hidden;
-    }
-
-    .roam-stack-card-main[inert] {
-      visibility: hidden;
-    }
-
-    .rm-streak {
-      overflow: auto;
-    }
-
-    .roam-stack-card-title {
-      line-height: inherit;
-      // flex: 1;
-      cursor: pointer;
-      opacity: var(--title-opacity);
-    }
-
-    .roam-stack-card-spine {
-      left: 0;
-      top: 0;
-      bottom: 0;
-      display: flex;
-      flex-direction: row;
-      align-items: center;
-      writing-mode: vertical-rl;
-      color: #666;
-      font-weight: bold;
-      letter-spacing: 2px;
-      border-right: 1px solid rgba(0, 0, 0, 0.05);
-      background: rgba(255, 255, 255, 0.5);
-
-      .bp3-button-text {
-        display: contents;
-      }
-    }
-
-    .roam-stack-card-spine-buttons {
-      pointer-events: auto;
-      opacity: 1;
-      margin-bottom: 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-
-    .roam-stack-popover-content {
-      padding: 5px 10px;
-    }
-
-    .roam-stack-expand-btn {
-      margin-top: 10px;
-    }
-
-    .roam-stack-card-main {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      overflow: hidden;
-      background-color: white;
-      transition: width 0.3s ease;
-    }
-
-    .roam-stack-card-header {
-      display: flex;
-      justify-content: flex-end;
-      align-items: center;
-      padding: 4px 8px;
-
-      flex-shrink: 0;
-      background: white;
-    }
-
-    .roam-stack-card-focused .roam-stack-card-spine {
-      box-shadow: inset 5px 0px 0px var(--accent-purple, var(--primary-color));
-      transition: transform 0.3s ease,
-        box-shadow 0.3s ease;
-    }
-
-    &:has(.excalidraw-textEditorContainer) {
-      .roam-stack-scroll-indicator {
-        opacity: 0 !important;
-      }
-    }
-  }
-
-  &-card {
-    &:has(.excalidraw-textEditorContainer) {
-      z-index: 2;
-    }
-
-    &-content {
-      display: flex;
-      user-select: none;
-    }
-
-    &.roam-stack-card-collapsed {
-      box-shadow: none;
-    }
-
-    flex-shrink: 0;
-    display: flex;
-    height: 100%;
-    position: sticky;
-    border-right: 1px solid #ddd;
-    box-shadow: -6px 0 24px rgba(0, 0, 0, 0.12); // 加深阴影方便观察对齐
-    overflow: hidden;
-    transition: transform 0.3s ease,
-    width 0.3s ease;
-    background-color: white;
-  }
-
-  .rm-api-render--page {
-    padding-left: 30px;
-  }
-}
-
 .roam-tabs-switch-el {
   &.show {
     position: absolute;
@@ -387,142 +237,6 @@
   * {
     display: block;
   }
-}
-
-/* 指示器容器 */
-.roam-stack-minimap {
-  position: absolute;
-  bottom: 10px;
-  right: 20px;
-  z-index: 2;
-  /* 确保在最上层 */
-
-  width: 100%;
-  background-color: rgba(255, 255, 255, 0.9);
-  border-radius: 8px;
-
-  overflow: hidden;
-  cursor: pointer;
-  border: 1px solid #e0e0e0;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  backdrop-filter: blur(5px);
-  /* 毛玻璃效果 */
-
-  /* 限制最大宽度，防止 tab 太多时太长 */
-  max-width: 250px;
-  padding: 6px;
-  box-sizing: border-box;
-
-  * {
-    display: block;
-    flex: 1;
-  }
-
-  span.bp3-popover-target {
-    display: block;
-  }
-
-  /* Minimap 背景预览 */
-  .roam-stack-minimap-preview {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    /* pointer-events: none; 让点击穿透到 container */
-    opacity: 0.5;
-
-  }
-
-  /* 单个方块 (代表一个 Panel) */
-  .minimap-block {
-    flex-shrink: 0;
-    height: 24px;
-    background-color: #cacaca;
-    /* 浅橙色 (未选中) */
-    border-radius: 4px;
-    min-width: 4px;
-    flex: 1;
-
-    &.minimap-block-focused {
-      background-color: var(--primary-color, #106ba3);
-    }
-  }
-
-  /* Minimap 滑块 (高亮视口) */
-  .minimap-thumb {
-    position: absolute;
-    left: 4px;
-    height: 100%;
-    top: 0;
-    background-color: #fdffff33;
-    box-shadow: inset 0px 0px 5px 0px #1080cf;
-    box-sizing: border-box;
-    border-radius: 4px;
-    cursor: grab;
-    z-index: 10;
-    pointer-events: auto;
-    transition: transform 0.1s ease;
-    border: 1px solid rgba(66, 153, 225, 0.6);
-  }
-
-  .minimap-thumb:active {
-    cursor: grabbing;
-
-    transition: none;
-    /* 拖拽时禁用过渡 */
-  }
-}
-
-.roam-stack-card-body {
-  padding: 20px;
-  padding-left: 40px;
-  overflow: auto;
-  flex: 1;
-  width: 100%;
-}
-
-.roam-stack-layout {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-}
-
-.roam-stack-layout-container {
-  flex: 1;
-  display: flex;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-behavior: smooth;
-  padding-right: 0;
-  .rm-block-separator {
-    min-width: unset;
-  }
-  .rm-block-main:has(.rm-query) {
-        overflow: auto;
-  }
-
-  .rm-block-main:has(.rm-steak) {
-      overflow: auto;
-  }
-  .rm-block-main:has(.rm-code-block) {
-      overflow: auto;
-  }
-
-}
-
-.roam-stack-empty-state {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-}
-
-.roam-stack-empty-text {
-  font-size: 20px;
-  color: #666;
 }
 
 .roam-switch-command-omni {
@@ -559,83 +273,6 @@
   box-shadow: inset 0 -2px 0 var(--primary-color, #2d72d2);
 }
 
-
-
-/* --- Stack 模式容器 --- */
-.bp3-dark .roam-stack-container {
-  background-color: #293742;
-  color: white;
-}
-
-/* --- Stack 卡片 --- */
-.bp3-dark .roam-stack-card {
-  background-color: #30404d;
-  border-right: 1px solid rgba(16, 22, 26, 0.4);
-  box-shadow: -6px 0 24px rgba(0, 0, 0, 0.3);
-}
-
-.bp3-dark .roam-stack-card-main {
-  background-color: #30404d;
-}
-
-.bp3-dark .roam-stack-card-header {
-  background-color: #30404d;
-  border-bottom: 1px solid rgba(16, 22, 26, 0.4);
-}
-
-/* --- Stack 卡片侧边栏（书脊） --- */
-.bp3-dark .roam-stack-card-spine {
-  background: rgba(48, 64, 77, 0.8);
-  border-right: 1px solid rgba(16, 22, 26, 0.4);
-  color: #a7b6c2;
-}
-
-.bp3-dark .roam-stack-card-spine:hover {
-  background: rgba(57, 75, 89, 0.9);
-  color: #f5f8fa;
-}
-
-/* --- Stack 卡片聚焦状态 --- */
-.bp3-dark .roam-stack-card-focused .roam-stack-card-spine {
-  box-shadow: inset 5px 0px 0px #48aff0;
-}
-
-/* --- Stack 卡片标题 --- */
-.bp3-dark .roam-stack-card-title {
-  color: #bfccd6;
-}
-
-/* --- Stack 卡片内容区 --- */
-.bp3-dark .roam-stack-card-body {
-  background-color: #30404d;
-}
-
-/* --- 空状态文字 --- */
-.bp3-dark .roam-stack-empty-text {
-  color: #738694;
-}
-
-/* --- Minimap 小地图 --- */
-.bp3-dark .roam-stack-minimap {
-  background-color: rgba(32, 43, 51, 0.95);
-  border: 1px solid rgba(16, 22, 26, 0.4);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-}
-
-.bp3-dark .roam-stack-minimap .minimap-block {
-  background-color: #5c7080;
-}
-
-.bp3-dark .roam-stack-minimap .minimap-block.minimap-block-focused {
-  background-color: #48aff0;
-}
-
-.bp3-dark .roam-stack-minimap .minimap-thumb {
-  background-color: rgba(72, 175, 240, 0.15);
-  box-shadow: inset 0px 0px 5px 0px #48aff0;
-  border: 1px solid rgba(72, 175, 240, 0.6);
-}
-
 /* --- Switch Palette 切换面板 --- */
 .bp3-dark .roam-tabs-switch-el {
   background-color: #30404d;
@@ -643,39 +280,6 @@
   box-shadow: 0 0 0 1px rgba(16, 22, 26, 0.2),
     0 4px 8px rgba(16, 22, 26, 0.4),
     0 18px 46px 6px rgba(16, 22, 26, 0.4);
-}
-
-.roam-app.roam-app-stack:has(.roam-sidebar-container[style^="left:"]):has(.rm-spacing--left-sidebar-closed) {
-  .roam-stack-container {
-    pointer-events: none;
-  }
-}
-
-// :not(:has(textarea))
-.roam-stack-last-edited-block  {
- /* 日间模式：极淡的暖色背景，只有隐约的感觉 */
-    background-color: rgba(255, 200, 0, 0.08) ; 
-    
-    /* 边框变细 (3px)，颜色半透明，不再是纯实心 */
-    border-left: 3px solid rgba(255, 165, 0, 0.5) ;
-    
-    /* 添加一点圆角，让视觉更柔和 */
-    border-radius: 0 4px 4px 0;
-    
-    /* 延长过渡时间到 0.5s，让颜色出现和消失像呼吸一样自然 */
-    transition: all 0.5s ease;
-    margin-left: -3px;
-}
-
-.bp3-dark .roam-stack-last-edited-block {
-    /* 可选：添加一点微弱的阴影增加层次感 */
-    box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
-
-      /* 黑夜模式：极淡的白光叠加，模拟聚光灯余韵 */
-    background-color: rgba(255, 255, 255, 0.03) ;
-    
-    /* 边框使用低饱和度的金色，不刺眼 */
-    border-left: 3px solid rgba(218, 165, 32, 0.4) ;
 }
 
 // Keep Roam's native article and topbar in their original React tree.
@@ -694,7 +298,10 @@
   // every drag frame and pins the splitter/panes behind the cursor until you stop.
   transition: none !important;
 
-  > .rm-files-dropzone { grid-row: 1; grid-column: 1 / -1; }
+  > .rm-files-dropzone, > .rm-topbar, > :has(> .rm-topbar) {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
   .rm-topbar > .roam-tabs { display: none; }
   .rm-topbar:has(> .roam-tabs) > .rm-topbar__left-spacer { flex: 1 1 auto; }
   > .roam-body-main {

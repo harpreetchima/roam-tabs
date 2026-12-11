@@ -1,4 +1,4 @@
-export type EmbeddedView = { uid: string; page: boolean };
+type EmbeddedView = { uid: string; page: boolean };
 export type EmbeddedPage = {
   show: (view: EmbeddedView | null) => void;
   /** Re-check a suspension that was deferred because the view was protected. */
@@ -6,7 +6,6 @@ export type EmbeddedPage = {
   dispose: () => Promise<void>;
 };
 
-const controllers = new Set<EmbeddedPage>();
 let mountQueue: Promise<unknown> = Promise.resolve();
 
 // Yield between native page mounts so restoring several tabs does not put all
@@ -24,10 +23,9 @@ export function createEmbeddedPage(
   element: HTMLDivElement,
   isProtected: () => boolean,
   onMounted: () => void,
-  owner = controllers,
-  isGestureActive = () => false,
-  // The element that scrolls the view; split panes render inside a padded scroller.
-  scroller: HTMLElement = element,
+  owner: Set<EmbeddedPage>,
+  isGestureActive: () => boolean,
+  scroller: HTMLElement,
 ): EmbeddedPage {
   let desired: EmbeddedView | null = null;
   let mounted: EmbeddedView | null = null;
@@ -38,9 +36,8 @@ export function createEmbeddedPage(
   let restoreFrame = 0;
   let restoreCleanup = () => {};
   let restorationActive = false;
-  // A suspension skipped for focus/pointer/IME protection stays pending here and is
-  // retried when protection ends (PageCard calls retry) or, as a fallback for an
-  // editor removed without focusout, by a slow bounded poll.
+  // Retry after focus, pointer or composition ends. Poll while deferred in case
+  // the editor is removed without dispatching focusout.
   let deferred = false;
   let deferTimer: ReturnType<typeof setInterval> | undefined;
   const stopDeferring = () => {
@@ -185,8 +182,4 @@ export function createEmbeddedPage(
   };
   owner.add(controller);
   return controller;
-}
-
-export async function disposeEmbeddedPages(): Promise<void> {
-  await Promise.all(Array.from(controllers, (controller) => controller.dispose()));
 }

@@ -1,3 +1,5 @@
+import { SEARCH_ROW, searchBlockUid, searchPageTitle } from "./split/search";
+
 // Resolves the Roam link under a press, for the native window and for embedded
 // panes alike, so the same element opens the same target wherever it is clicked.
 
@@ -19,6 +21,14 @@ const LINK_SELECTOR = [
   "a[href]",
 ].join(", ");
 
+export const ZOOM_PATH_SELECTOR = ".rm-zoom-path, .zoom-path-view, .zoom-mentions-view";
+
+export function linkElement(target: EventTarget | null) {
+  if (!(target instanceof Element) || target.closest('textarea, input, select, [contenteditable="true"]')) return null;
+  // A Search row is one target, including clicks on its breadcrumb or snippet.
+  return target.closest(SEARCH_ROW) || target.closest(LINK_SELECTOR);
+}
+
 /** The UID of the view a breadcrumb path belongs to, when that is known. */
 export type ZoomedUid = (path: Element) => string | undefined;
 
@@ -32,15 +42,21 @@ export function isPageUid(uid: string) {
 }
 
 function hashUid(href: string | null | undefined) {
-  const match = /^#\/app\/([^/]+)\/page\/([^/?#]+)(?:\?.*)?$/.exec(href || "");
+  if (!href) return;
   try {
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin || url.pathname !== location.pathname) return;
+    const match = /^#\/app\/([^/]+)\/page\/([^/?#]+)(?:\?.*)?$/.exec(url.hash);
     if (match && decodeURIComponent(match[1]) === window.roamAlphaAPI.graph.name) return decodeURIComponent(match[2]);
-  } catch { /* Invalid percent encoding is not a Roam route. */ }
+  } catch { /* Invalid URLs and percent encoding are not Roam routes. */ }
 }
 
 function breadcrumbUid(item: Element, zoomedUid: ZoomedUid) {
-  const path = item.closest(".rm-zoom-path");
-  const viewUid = path && zoomedUid(path);
+  const path = item.closest(ZOOM_PATH_SELECTOR);
+  if (!path) return;
+  // Reference rows and right-sidebar outlines show their own block's ancestors.
+  const outline = path.closest(".rm-reference-item, .rm-sidebar-outline");
+  const viewUid = outline ? outline.querySelector<HTMLElement>(".roam-block-container[data-block-uid]")?.dataset.blockUid : zoomedUid(path);
   if (!viewUid) return;
   const items = Array.from(path.querySelectorAll(":scope > .rm-zoom-item"));
   const index = items.indexOf(item);
@@ -70,6 +86,7 @@ export function linkUid(item: Element, explicit: boolean, zoomedUid: ZoomedUid):
     return hashUid(item.closest("a[href]")?.getAttribute("href")) || pageUid(item.textContent.trim());
   }
   if (item.matches(".rm-zoom-item")) return breadcrumbUid(item, zoomedUid);
+  if (item instanceof HTMLElement && item.matches(SEARCH_ROW)) return pageUid(searchPageTitle(item)) || searchBlockUid(item);
   return hashUid(item.getAttribute("href"));
 }
 
@@ -93,6 +110,7 @@ export function linkOpenFor(e: MouseEvent): LinkOpen | undefined {
 export type LinkRouterOptions = {
   /** Whether this region handles `item` for this kind of open. */
   accepts(item: Element, how: LinkOpen): boolean;
+  focusNewTabs(): boolean;
   zoomedUid: ZoomedUid;
   /** Opens the link; false leaves the press to Roam. */
   open(uid: string, how: LinkOpen, item: Element): boolean;
@@ -118,20 +136,24 @@ export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions
     if (e.type === "auxclick" && e.button === 1 && pendingMiddle) {
       const { item, uid } = pendingMiddle;
       forget();
+      if (e.target instanceof Element && item.contains(e.target) && !options.open(uid, "tab", item)) return;
       stop(e);
-      if (e.target instanceof Element && item.contains(e.target)) options.open(uid, "tab", item);
       return;
     }
     const how = linkOpenFor(e);
-    if (!how || !(e.target instanceof Element)) return;
-    const item = e.target.closest(LINK_SELECTOR);
+    if (!how) return;
+    const item = linkElement(e.target);
     if (!item || !options.accepts(item, how)) return;
+    const uid = linkUid(item, how !== "current", options.zoomedUid);
+    if (!uid) return;
     // Bullets, breadcrumbs and left-sidebar shortcuts can start drags on primary
     // mousedown, so open them on click instead.
     if (e.type === "mousedown" && e.button === 0 &&
-      (item.matches(".rm-bullet, .rm-zoom-item") || !!item.closest(".roam-sidebar-container"))) return;
-    const uid = linkUid(item, how !== "current", options.zoomedUid);
-    if (!uid) return;
+      (item.matches(".rm-bullet, .rm-zoom-item") || !!item.closest(".roam-sidebar-container"))) {
+      // The tab opens on click. Keep keyboard focus in the editor for a background open.
+      if (how === "tab" && !options.focusNewTabs()) e.preventDefault();
+      return;
+    }
     // Middle-click stops autoscroll on mousedown, then opens on auxclick only if released on the link.
     if (e.type === "mousedown" && e.button === 1) {
       stop(e);
@@ -144,7 +166,10 @@ export function attachLinkRouter(target: EventTarget, options: LinkRouterOptions
   };
   // A press's click/auxclick is dispatched in the same task as its mouseup; a press
   // that ends without one must not swallow a later keyboard click or stale middle press.
-  const up = () => {
+  const up = (e: MouseEvent) => {
+    // Linux pastes the primary selection into the focused editor or Search input
+    // on mouseup, even after the link's middle mousedown was canceled.
+    if (e.button === 1 && pendingMiddle) e.preventDefault();
     if (consumed !== undefined || pendingMiddle) { clearTimeout(release); release = setTimeout(forget); }
   };
   const types = ["mousedown", "click", "auxclick"] as const;

@@ -1,4 +1,5 @@
-import { attachLinkRouter, isPageUid, type LinkOpen } from "../links";
+import { attachLinkRouter, isPageUid, ZOOM_PATH_SELECTOR, type LinkOpen } from "../links";
+import { isAutoFocusNewTab } from "../config";
 
 // Roam surfaces that navigate on (Ctrl/Cmd+)press. A modified press anywhere else
 // (an editor, a non-navigating menu or control) must not mark the next route as
@@ -129,6 +130,7 @@ export function initNavigationTracking(
 
   // Window capture runs ahead of every Roam listener, including document-level ones.
   const stopLinks = attachLinkRouter(window, {
+    focusNewTabs: isAutoFocusNewTab,
     // Plain clicks in the main view stay with Roam's router; left-sidebar page links
     // are also routed here so they open in the focused split pane without flashing left.
     accepts: (item, how) => (how !== "current" || !!item.closest(".roam-sidebar-container")) && !item.closest(NON_NAVIGATION_SELECTOR),
@@ -137,7 +139,7 @@ export function initNavigationTracking(
       // onto the route; a page route's breadcrumbs belong to its references.
       const body = path.closest(".roam-body-main");
       const uid = routeUid(window.location.hash);
-      return body && uid && body.querySelector(".rm-zoom-path") === path && !isPageUid(uid) ? uid : undefined;
+      return body && uid && body.querySelector(ZOOM_PATH_SELECTOR) === path && !isPageUid(uid) ? uid : undefined;
     },
     open: (uid, how, item) => {
       if (disposed || !onOpenLink(uid, how, item)) return false;

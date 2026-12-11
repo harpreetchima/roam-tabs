@@ -43,12 +43,11 @@ export function remember(pane: Pane): Pane {
 }
 
 // The two legacy fields always refer to the native pane, including on Daily Notes.
-export function mirror(panes: Pane[], nativePaneId: string, focusedPaneId: string, collapsed: string[] = []): Workspace {
+export function mirror(panes: Pane[], nativePaneId: string, focusedPaneId: string): Workspace {
   const native = panes.find(p => p.id === nativePaneId) || panes[0];
-  const uids = new Set(native.tabs.map(tab => tab.uid));
   return {version: 2, panes, nativePaneId: native.id,
     focusedPaneId: panes.some(p => p.id === focusedPaneId) ? focusedPaneId : native.id,
-    tabs: native.tabs, activeTab: activeTab(native), collapsedUids: [...new Set(collapsed.filter(uid => uids.has(uid)))]};
+    tabs: native.tabs, activeTab: activeTab(native)};
 }
 
 export function normalizeWorkspace(raw: any): Workspace {
@@ -79,18 +78,33 @@ export function normalizeWorkspace(raw: any): Workspace {
         Number.isInteger(source?.historyIndex) ? source.historyIndex - skipped : history.length - 1)) : -1};
     return history.length ? pane : remember(pane);
   });
-  return mirror(panes, raw?.nativePaneId, raw?.focusedPaneId, Array.isArray(raw?.collapsedUids) ? raw.collapsedUids : []);
+  return mirror(panes, raw?.nativePaneId, raw?.focusedPaneId);
 }
 
 export function replacePane(state: Workspace, pane: Pane, focus = state.focusedPaneId) {
-  return mirror(state.panes.map(p => p.id === pane.id ? pane : p), state.nativePaneId, focus, state.collapsedUids);
+  return mirror(state.panes.map(p => p.id === pane.id ? pane : p), state.nativePaneId, focus);
 }
 
-export function splitPane(state: Workspace, source: Pane, tab: Tab): Workspace {
+export type SplitSide = "left" | "right";
+
+// A moved active tab yields to its right neighbor, or to its left neighbor at the end.
+export function withoutTab(pane: Pane, index: number): Pane {
+  const tabs = pane.tabs.filter((_, i) => i !== index);
+  if (pane.activeUid !== pane.tabs[index].uid) return {...pane, tabs};
+  return remember({...pane, tabs, activeUid: tabs[Math.min(index, tabs.length - 1)]?.uid});
+}
+
+export function splitPane(state: Workspace, source: Pane, tab: Tab, side: SplitSide = "right"): Workspace {
   const id = crypto.randomUUID();
-  const next = remember({id, tabs: [{...tab}], activeUid: tab.uid, fr: source.fr / 2, history: [], historyIndex: -1});
-  const panes = state.panes.flatMap(p => p.id === source.id ? [{...source, fr: next.fr}, next] : [p]);
-  return mirror(panes, state.nativePaneId, id, state.collapsedUids);
+  // An equal row gains another equal share. In a custom layout only the
+  // source pane yields space, so its neighbors keep their proportions.
+  const even = state.panes.every(p => p.fr === source.fr);
+  const fr = even ? source.fr : source.fr / 2;
+  const next = remember({id, tabs: [{...tab}], activeUid: tab.uid, fr, history: [], historyIndex: -1});
+  const resized = {...source, fr};
+  const pair = side === "left" ? [next, resized] : [resized, next];
+  const panes = state.panes.flatMap(p => p.id === source.id ? pair : [p]);
+  return mirror(panes, state.nativePaneId, id);
 }
 
 export function withoutPane(state: Workspace, id: string): Workspace {
@@ -98,7 +112,7 @@ export function withoutPane(state: Workspace, id: string): Workspace {
   if (index < 0 || state.panes.length < 2) return state;
   const panes = state.panes.filter(p => p.id !== id);
   const adjacent = panes[Math.min(index, panes.length - 1)].id;
-  return mirror(panes, state.nativePaneId === id ? adjacent : state.nativePaneId, adjacent, state.collapsedUids);
+  return mirror(panes, state.nativePaneId === id ? adjacent : state.nativePaneId, adjacent);
 }
 
 // Restore the tab identity as well as its zoom. History can revisit a closed tab.

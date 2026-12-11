@@ -1,7 +1,8 @@
 import React, { Fragment, useLayoutEffect, useRef } from "react";
 import ReactDOM from "react-dom/client";
 import { TabStrip } from "../extension";
-import { closePane, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
+import { closePane, isAutoFocusNewTab, markPane, navigateEmbedded, paneHistory, paneHistoryTarget, paneIsFocused, setPaneWidths } from "../config";
+import { linkElement, linkOpenFor } from "../links";
 import { activeTab, type Pane, type Workspace } from "./model";
 import { attachView, checkpointViews } from "./views";
 import { closeTabContextMenu } from "../contextMenu";
@@ -9,6 +10,7 @@ import { isSplitResizing, setSplitResizing } from "./resizeState";
 import { trackPaneWidth } from "./widthSync";
 import { applyTopbar, paneTracks, scheduleTopbarSync, syncTopbar, unwatchTopbar, watchTopbar } from "./topbar";
 import { trackMouseHistory } from "./mouseHistory";
+import { endTabDrag } from "./edgeDrop";
 
 const MIN_WIDTH = 240;
 const GUTTER = 6;
@@ -52,6 +54,7 @@ export function focusPaneElement(id: string) {
 // keeps the focused pane, which is where its selection opens.
 function focusFromEvent(event: Event) {
   if (!visible || !(event.target instanceof Element)) return;
+  if (event instanceof PointerEvent && !isAutoFocusNewTab() && linkOpenFor(event) === "tab" && linkElement(event.target)) return;
   const fromFocus = event.type === "focusin";
   const pane = event.target.closest<HTMLElement>(".rt-pane, .rt-pane-header");
   if (pane && host?.contains(pane)) markPane(pane.dataset.paneId, fromFocus);
@@ -71,11 +74,14 @@ function mouseHistoryTarget(event: MouseEvent) {
 }
 
 function columns(ratios: number[]) {
-  return ratios.map(fr => `minmax(${MIN_WIDTH}px, ${fr}fr)`).join(` ${GUTTER}px `);
-}
-
-function pixelColumns(widths: number[]) {
-  return widths.map(w => `${w}px`).join(` ${GUTTER}px `);
+  // Closing a pane can leave weights totaling less than 1. Give the largest
+  // track 1fr so the grid fills even when smaller panes hit their minimum.
+  const largest = Math.max(...ratios);
+  const tracks = ratios.map(weight => {
+    const fr = largest > 0 ? weight / largest : 1;
+    return `minmax(${MIN_WIDTH}px, ${fr}fr)`;
+  });
+  return tracks.join(` ${GUTTER}px `);
 }
 
 function EmbeddedPane({pane, column, visible}: {pane: Pane; column: number; visible: boolean}) {
@@ -192,9 +198,9 @@ function Splitter({panes, index}: {panes: Pane[]; index: number}) {
       active.appliedDelta = active.pendingDelta;
       active.commitNow = now;
       active.el.style.transform = "";
-      // Direct pixel gridTemplateColumns avoids inherited custom-property style cascades
-      // and keeps untouched panes at bit-identical widths during live resize.
-      main.style.gridTemplateColumns = pixelColumns(adjust(active.widths, active.appliedDelta));
+      // Use the measured widths as weights so the tracks still fill if a sidebar
+      // or the viewport changes size while the pointer is held.
+      main.style.gridTemplateColumns = columns(adjust(active.widths, active.appliedDelta));
       scheduleFrame();
     });
   }
@@ -320,7 +326,10 @@ function paint() {
   if (!root || !main) return;
   const wasVisible = visible;
   const wide = isWide();
-  if (wide !== visible) closeTabContextMenu("horizontal");
+  if (wide !== visible) {
+    endTabDrag();
+    closeTabContextMenu();
+  }
   if (!wide) cancelActiveDrag?.();
   if (visible && !wide) checkpointViews();
   visible = wide;
@@ -342,6 +351,7 @@ function paint() {
 }
 
 export function disposeSplit() {
+  endTabDrag();
   cancelActiveDrag?.();
   if (visible) checkpointViews();
   visible = false;
@@ -358,16 +368,16 @@ export function disposeSplit() {
   main?.classList.remove("rt-split");
   if (main) main.style.gridTemplateColumns = "";
   main?.style.removeProperty("--rt-native-col");
-  if (host) closeTabContextMenu("horizontal");
+  if (host) closeTabContextMenu();
   root?.unmount(); root = null;
   host?.remove(); host = null;
   shield = null;
   main = null;
 }
 
-export function renderSplit(mode: string, next: Workspace) {
+export function renderSplit(next: Workspace) {
   const parent = document.querySelector<HTMLElement>(".roam-main");
-  if (mode !== "horizontal" || next.panes.length < 2 || !parent) {
+  if (next.panes.length < 2 || !parent) {
     if (host) disposeSplit();
     return;
   }
