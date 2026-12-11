@@ -20,8 +20,8 @@
 // The strip is mounted inside Roam's own .rm-topbar, in place of the flexible
 // left spacer, so the arrows/sidebar toggle stay on the left, the icons stay on
 // the right, and the tabs take whatever is between them (scrolling on overflow).
-// Inactive tabs sit flat on the topbar; the active tab takes the page canvas
-// color, sits on the topbar's bottom edge and opens into the page below.
+// File tabs share a top edge. The selected tab reaches one pixel farther down
+// to cover the row baseline with the page canvas color.
 //
 // Colors come from the live theme. extension.tsx copies the topbar and page
 // backgrounds into --roam-tabs-strip-bg / --roam-tabs-canvas-bg; everything else
@@ -31,18 +31,18 @@
 .roam-tabs {
   --roam-tabs-inset: 7px;
   --roam-tabs-radius: 7px;
-  --roam-tabs-curve: 6px;
-  --roam-tabs-gap: 1px;
+  --roam-tabs-gap: 2px;
   --roam-tabs-max-width: 220px;
   --roam-tabs-min-width: 88px;
   --roam-tabs-hairline: var(--rs-card-ring, color-mix(in srgb, currentColor 16%, transparent));
   --roam-tabs-surface: var(--roam-tabs-strip-bg, var(--rs-card-background, light-dark(#ffffff, #262626)));
-  --roam-tabs-canvas: var(--roam-tabs-canvas-bg, var(--rs-main-background, light-dark(#f5f5f5, #171717)));
+  --roam-tabs-canvas: var(--roam-tabs-canvas-bg, var(--rs-main-background, Canvas));
   --roam-tabs-fg: currentColor;
   --roam-tabs-fg-muted: var(--rs-text-muted, color-mix(in srgb, currentColor 62%, transparent));
-  --roam-tabs-hover: color-mix(in srgb, currentColor 6%, transparent);
+  --roam-tabs-muted: color-mix(in srgb, var(--roam-tabs-surface) 86%, currentColor);
+  --roam-tabs-hover: color-mix(in srgb, var(--roam-tabs-surface) 82%, currentColor);
   --roam-tabs-action-hover: color-mix(in srgb, currentColor 12%, transparent);
-  --roam-tabs-accent: var(--rs-accent, var(--primary-color, #2d72d2));
+  --roam-tabs-accent: var(--rs-accent, var(--omarchy-role-accent, var(--primary-color, #2d72d2)));
 
   // Flexible middle of the topbar: grows into free space, never claims space
   // from Roam's controls (basis 0, min-width 0), and fills the full bar height
@@ -63,12 +63,11 @@
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
-    align-items: flex-end;
+    align-items: stretch;
     gap: var(--roam-tabs-gap);
     box-sizing: border-box;
-    // Top inset lets the active tab's rounded corners clear the top of the bar;
-    // side padding leaves room for the first/last active tab's outer curves.
-    padding: var(--roam-tabs-inset) calc(var(--roam-tabs-curve) + 2px) 0;
+    padding: var(--roam-tabs-inset) 2px 0;
+    position: relative; // offset parent for TabStrip's active-tab scrolling
     overflow-x: auto;
     overflow-y: hidden;
     overscroll-behavior-x: contain;
@@ -78,12 +77,10 @@
     --roam-tabs-fade: 20px;
     --roam-tabs-fade-start: 0px;
     --roam-tabs-fade-end: 0px;
-    -webkit-mask-image: linear-gradient(to right,
-      transparent 0, #000 var(--roam-tabs-fade-start),
-      #000 calc(100% - var(--roam-tabs-fade-end)), transparent 100%);
-    mask-image: linear-gradient(to right,
-      transparent 0, #000 var(--roam-tabs-fade-start),
-      #000 calc(100% - var(--roam-tabs-fade-end)), transparent 100%);
+    // Keep the bottom pixel opaque even where the tab face fades at an edge.
+    mask-image: linear-gradient(to top, #000 1px, transparent 1px),
+      linear-gradient(to right, transparent 0, #000 var(--roam-tabs-fade-start),
+        #000 calc(100% - var(--roam-tabs-fade-end)), transparent 100%);
 
     &.roam-tabs-overflow-start {
       --roam-tabs-fade-start: var(--roam-tabs-fade);
@@ -99,17 +96,20 @@
   }
 }
 
-// While tabs are inline, the bar draws its bottom line inside its own box (an
-// inset shadow, painted beneath the tabs) so the active tab can cover it. The
-// left spacer collapses so the strip takes the flexible middle instead.
-.roam-app:not(.roam-app-stack) .rm-topbar:has(> .roam-tabs) {
+.bp3-dark .roam-tabs {
+  color-scheme: dark;
+}
+
+// A real bottom border (even transparent) keeps flex children a pixel above
+// the page. Paint the baseline behind them in the last row of the topbar itself.
+.roam-app:not(.roam-app-stack) :where(.roam-main:not(.rt-split-two-row)) .rm-topbar:has(> .roam-tabs) {
+  padding-bottom: 0;
+  border-bottom: 0;
+  // Roam Studio's optional topbar-borders module sets box-shadow: none !important.
+  box-shadow: inset 0 -1px var(--roam-tabs-hairline, var(--rs-card-ring, color-mix(in srgb, currentColor 16%, transparent))) !important;
+
   > .rm-topbar__left-spacer {
     flex: 0 0 0;
-  }
-
-  &:has(> .roam-tabs .roam-tab) {
-    border-bottom-color: transparent;
-    box-shadow: inset 0 -1px 0 var(--rs-card-ring, color-mix(in srgb, currentColor 16%, transparent));
   }
 }
 
@@ -121,35 +121,16 @@
   gap: 4px;
   min-width: var(--roam-tabs-min-width);
   max-width: var(--roam-tabs-max-width);
-  height: calc(100% - 6px);
-  margin-bottom: 3px;
+  margin-bottom: 1px;
   padding: 0 4px 0 11px;
   box-sizing: border-box;
-  border: 1px solid transparent;
-  border-radius: var(--roam-tabs-radius);
+  border: 1px solid var(--roam-tabs-hairline);
+  border-bottom: 0;
+  border-radius: var(--roam-tabs-radius) var(--roam-tabs-radius) 0 0;
+  background-color: var(--roam-tabs-muted);
   color: var(--roam-tabs-fg-muted);
   cursor: default;
-  outline: none;
   transition: background-color 120ms ease, color 120ms ease;
-
-  // Hairline divider before every tab; hidden next to the active or hovered tab.
-  &::before {
-    content: "";
-    position: absolute;
-    left: calc(-1px - var(--roam-tabs-gap) / 2);
-    top: 7px;
-    bottom: 7px;
-    width: 1px;
-    background-color: var(--roam-tabs-hairline);
-    pointer-events: none;
-  }
-
-  &:first-child:not(&-active)::before,
-  &:hover:not(&-active)::before,
-  &:hover + &:not(&-active)::before,
-  &-active + &::before {
-    opacity: 0;
-  }
 
   &:hover:not(&-active) {
     background-color: var(--roam-tabs-hover);
@@ -157,7 +138,21 @@
   }
 
   &:focus-visible {
-    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--roam-tabs-accent) 55%, transparent);
+    outline: 2px solid var(--roam-tabs-accent);
+    outline-offset: -4px;
+  }
+
+  &-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    pointer-events: none;
   }
 
   &-title {
@@ -214,65 +209,16 @@
     }
   }
 
-  // Active tab: page canvas color, top/side hairlines, open at the bottom,
-  // with concave outer corners joining the strip's bottom line.
   &-active {
     z-index: 1;
-    align-self: flex-end;
-    height: 100%;
     margin-bottom: 0;
-    border-color: var(--roam-tabs-hairline);
-    border-bottom-color: transparent;
-    border-radius: var(--roam-tabs-radius) var(--roam-tabs-radius) 0 0;
+    // Keep the label centered at the same height as its inactive neighbors.
+    padding-bottom: 1px;
     background-color: var(--roam-tabs-canvas);
-    // Cover the strip hairline under the tab (including under its side borders).
-    box-shadow: 0 1px 0 var(--roam-tabs-canvas);
     color: var(--roam-tabs-fg);
-    // Optically the same baseline as inactive tabs.
-    padding-bottom: 2px;
-
-    // Concave feet. Each foot is (curve + 1px) square and also covers the tab's
-    // own 1px side border, so the straight border stops exactly where the curve
-    // begins: the 1px ring meets the side border's column at the top of the foot
-    // and the topbar's bottom hairline row at its bottom.
-    &::before,
-    &::after {
-      content: "";
-      position: absolute;
-      bottom: 0;
-      top: auto;
-      width: calc(var(--roam-tabs-curve) + 1px);
-      height: calc(var(--roam-tabs-curve) + 1px);
-      opacity: 1;
-      pointer-events: none;
-    }
-
-    &::before {
-      left: calc(-1px - var(--roam-tabs-curve));
-      background: radial-gradient(
-        circle at 0 0,
-        transparent calc(var(--roam-tabs-curve) - 0.5px),
-        var(--roam-tabs-hairline) var(--roam-tabs-curve),
-        var(--roam-tabs-hairline) calc(var(--roam-tabs-curve) + 1px),
-        var(--roam-tabs-canvas) calc(var(--roam-tabs-curve) + 1.5px)
-      );
-    }
-
-    &::after {
-      right: calc(-1px - var(--roam-tabs-curve));
-      background: radial-gradient(
-        circle at 100% 0,
-        transparent calc(var(--roam-tabs-curve) - 0.5px),
-        var(--roam-tabs-hairline) var(--roam-tabs-curve),
-        var(--roam-tabs-hairline) calc(var(--roam-tabs-curve) + 1px),
-        var(--roam-tabs-canvas) calc(var(--roam-tabs-curve) + 1.5px)
-      );
-    }
-
-    &:focus-visible {
-      box-shadow: 0 1px 0 var(--roam-tabs-canvas),
-        inset 0 0 0 2px color-mix(in srgb, var(--roam-tabs-accent) 55%, transparent);
-    }
+    box-shadow: none;
+    // An interpolated translucent fill would briefly reveal the line on selection.
+    transition: color 120ms ease;
   }
 
   // Reorder caret: drawn on the exact boundary the drop will commit to.
@@ -282,14 +228,6 @@
 
   &-drop-after {
     box-shadow: inset -2px 0 0 var(--roam-tabs-accent);
-  }
-
-  &-active&-drop-before {
-    box-shadow: 0 1px 0 var(--roam-tabs-canvas), inset 2px 0 0 var(--roam-tabs-accent);
-  }
-
-  &-active&-drop-after {
-    box-shadow: 0 1px 0 var(--roam-tabs-canvas), inset -2px 0 0 var(--roam-tabs-accent);
   }
 }
 
@@ -803,7 +741,6 @@
     text-decoration-color: var(--roam-tabs-accent);
     text-underline-offset: 4px;
   }
-  &[data-focused="false"] .roam-tab-active { color: var(--roam-tabs-fg-muted); }
   // Only the scrolling tab list gives up width when an edge header is inset.
   .rt-history { display: flex; flex: none; }
   > button, .rt-history button {
@@ -870,8 +807,8 @@
   will-change: transform;
   transition: none !important;
   background: linear-gradient(to right, transparent 2px, var(--rs-card-ring, color-mix(in srgb, currentColor 20%, transparent)) 2px 3px, transparent 3px);
-  &:hover, &:focus-visible { background-color: color-mix(in srgb, var(--rs-accent, #2d72d2) 25%, transparent); }
+  &:hover, &:focus-visible { background-color: color-mix(in srgb, var(--rs-accent, var(--omarchy-role-accent, var(--primary-color, #2d72d2))) 25%, transparent); }
   &[data-dragging="true"] {
-    background: linear-gradient(to right, transparent 2px, var(--rs-accent, var(--primary-color, #2d72d2)) 2px 4px, transparent 4px);
+    background: linear-gradient(to right, transparent 2px, var(--rs-accent, var(--omarchy-role-accent, var(--primary-color, #2d72d2))) 2px 4px, transparent 4px);
   }
 }

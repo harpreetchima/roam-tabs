@@ -16,6 +16,7 @@ import {
   splitRight,
 } from "./config";
 import type { Tab } from "./type";
+import { TabIcon, type TabIconResolver } from "./TabIcon";
 import { closeTabContextMenu, showTabContextMenu } from "./contextMenu";
 import { insertionCaret, resolveTabInsert, resolveTabMove, type Placement } from "./tabOrder";
 import { isSplitResizing, onSplitResizeEnd } from "./split/resizeState";
@@ -31,8 +32,18 @@ let activeTabDrag: { paneId: string; tab: Tab } | undefined;
 // active tab merges into the page. Themes (RoamStudio included) resolve these through
 // light-dark() and theme-specific rules, so the used colors are read back from the DOM.
 // CSS fallbacks in style.less apply whenever a value cannot be read.
-function isPainted(color: string) {
-  return !!color && color !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(color);
+function surfaceColor(element: Element | null): string | undefined {
+  for (let current = element; current; current = current.parentElement) {
+    const color = getComputedStyle(current).backgroundColor;
+    const alpha = Number(color.match(/(?:^rgba\(.*,|\/)\s*([\d.]+)\)$/)?.[1] ?? 1);
+    if (color === "transparent" || alpha === 0) continue;
+    if (alpha < 1) {
+      // Reuse the composite color so a translucent canvas cannot reveal the tab baseline.
+      const backing = surfaceColor(current.parentElement) ?? "Canvas";
+      return `color-mix(in srgb, rgb(from ${color} r g b / 1) ${alpha * 100}%, ${backing})`;
+    }
+    return color;
+  }
 }
 
 function syncThemeTokens() {
@@ -40,9 +51,8 @@ function syncThemeTokens() {
   if (!el) return;
   const topbar = document.querySelector(".rm-topbar");
   const canvas = document.querySelector(".roam-body-main");
-  const strip = topbar ? getComputedStyle(topbar).backgroundColor : "";
-  let page = canvas ? getComputedStyle(canvas).backgroundColor : "";
-  if (!isPainted(page)) page = getComputedStyle(document.body).backgroundColor;
+  const strip = surfaceColor(topbar);
+  const page = surfaceColor(canvas);
   const split = document.querySelector<HTMLElement>(".rt-split-root");
   const canvasStyle = canvas && getComputedStyle(canvas);
   const article = canvas?.querySelector(".roam-article");
@@ -50,7 +60,7 @@ function syncThemeTokens() {
     if (!host) continue;
     for (const [name, color] of [["strip", strip], ["canvas", page]]) {
       const token = `--roam-tabs-${name}-bg`;
-      if (isPainted(color)) host.style.setProperty(token, color);
+      if (color) host.style.setProperty(token, color);
       else host.style.removeProperty(token);
     }
   }
@@ -198,7 +208,12 @@ function openTabMenu(paneId: string, tab: Tab, count: number, left: number, top:
   showTabContextMenu("horizontal", JSON.stringify([paneId, tab.uid]), <TabContextMenu paneId={paneId} tab={tab} count={count} />, { left, top });
 }
 
-export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab?: Tab; paneId: string }) {
+export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
+  tabs: Tab[];
+  currentTab?: Tab;
+  paneId: string;
+  resolveIcon?: TabIconResolver;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const [drop, setDrop] = useState<DropIndicator | undefined>();
   const activeUid = currentTab?.uid;
@@ -363,6 +378,7 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
     >
       {tabs.map((tab, index) => {
         const active = tab.uid === activeUid;
+        const icon = resolveIcon?.({ tab: { ...tab, isBlock: !!tab.pageUid }, active, paneId });
         const tabClassName = ["roam-tab",
           active && "roam-tab-active",
           tab.pin && "roam-tab-pinned",
@@ -438,6 +454,7 @@ export function TabStrip({ tabs, currentTab, paneId }: { tabs: Tab[]; currentTab
               openTabMenu(paneId, tab, tabs.length, event.clientX, event.clientY);
             }}
           >
+            {icon && <TabIcon icon={icon} />}
             <span className="roam-tab-title">{tab.title}</span>
             <button
               type="button"
