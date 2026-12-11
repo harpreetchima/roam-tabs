@@ -15,7 +15,7 @@ import { resolveTabInsert, resolveTabMove, sameOrder, type Placement } from "./t
 import { syncTabContextMenu } from "./contextMenu";
 
 const Keys = {
-  Auto: "Auto", Tabs: "Tabs", ClientConfig: "ClientConfig",
+  Tabs: "Tabs", ClientConfig: "ClientConfig",
   ClientCanSaveConfig: "ClientCanSaveConfig",
   AutoFocusNewTab: "AutoFocusNewTab",
 };
@@ -239,7 +239,6 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   const add = (label: string, callback: () => void) => API.ui.commandPalette.addCommand({
     label, callback: () => { if (alive) callback(); },
   });
-  add("Roam Tabs: Toggle Auto Mode", () => setPreference(Keys.Auto, !isAutoOpenNewTab()));
   add("Roam Tabs: Toggle Auto-Focus New Tabs", () => setPreference(Keys.AutoFocusNewTab, !isAutoFocusNewTab()));
   add("Roam Tabs: Switch Tab...", () => globalSwitchCommandOperator.open());
   add("Roam Tabs: Split Right", () => splitRight(commandPane().id));
@@ -254,8 +253,6 @@ export function initConfig(extensionAPI: RoamExtensionAPI) {
   API.settings.panel.create({
     tabTitle: "Tabs",
     settings: [
-      { id: Keys.Auto, name: "Auto Mode", description: "Automatically open links in new tabs",
-        action: { type: "switch", onChange: (event: {target: {checked: boolean}}) => setPreference(Keys.Auto, event.target.checked) } },
       { id: Keys.AutoFocusNewTab, name: "Auto-Focus New Tabs",
         description: "Switch to a tab opened with Ctrl/Cmd+click or middle-click. Turn off to open it in the background.",
         action: { type: "reactComponent", component: AutoFocusSwitch } },
@@ -324,7 +321,6 @@ export async function disposeConfig() {
 }
 
 export function loadTabsFromSettings(): Workspace { return state; }
-export function isAutoOpenNewTab(): boolean { return preferences[Keys.Auto] === true; }
 /** Explicit new-tab opens select the new tab unless this is turned off. Default on. */
 export function isAutoFocusNewTab(): boolean { return preferences[Keys.AutoFocusNewTab] !== false; }
 export function isClientCanSaveConfig(): boolean { return !!preferences[Keys.ClientCanSaveConfig]; }
@@ -518,7 +514,7 @@ function openLink(id: string, uid: string, how: LinkOpen, swallowOnMiss: boolean
     forceFocus = true;
   }
   const focus = how === "current" || forceFocus || isAutoFocusNewTab();
-  const next = routedPane(pane, uid, entity, {newTab: how === "tab", auto: isAutoOpenNewTab(), focus});
+  const next = routedPane(pane, uid, entity, {newTab: how === "tab", focus});
   if (native && focus) {
     navigationVersion++;
     commit(replacePane(state, next, id));
@@ -761,7 +757,7 @@ async function routeSearch(pick: SearchPick, uid: string, newTab: boolean) {
   const native = pick.paneId === state.nativePaneId;
   if (!entity || !pane || (!native && !canRouteToPane(pane.id))) return adoptNative(uid, newTab);
   const focus = pick.explicit || !newTab || isAutoFocusNewTab();
-  const next = routedPane(pane, uid, entity, {newTab, auto: isAutoOpenNewTab(), focus});
+  const next = routedPane(pane, uid, entity, {newTab, focus});
   globalSwitchCommandOperator.close();
   if (next !== pane) commit(replacePane(state, next, pane.id));
   else markPane(pane.id);
@@ -906,7 +902,7 @@ async function adoptRoute(uid: string | undefined, options: {newTab: boolean; se
     if (!alive || version !== navigationVersion || state.nativePaneId !== id) return;
     const pane = paneById(state);
     commit(replacePane(state, routedPane(pane, uid, entity,
-      {newTab: options.newTab, auto: isAutoOpenNewTab(), selectOnly: options.selectOnly})));
+      {newTab: options.newTab, selectOnly: options.selectOnly})));
   } catch (error) {
     if (alive && version === navigationVersion) report(error);
   }

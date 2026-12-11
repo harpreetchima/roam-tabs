@@ -15,6 +15,9 @@
 - Pages and blocks opened from Roam's Search (including newly created pages) open in the currently active/focused split pane rather than always opening in the left native pane, and the Tab Switcher palette follows the focused pane.
 - Roam's page width settings (`small`, `medium`, `large`, `full`) and theme width rules now apply to all split panes, not just the native pane.
 
+### Removed
+- **Auto Mode** setting and `Roam Tabs: Toggle Auto Mode` command. Plain clicks now always navigate the current tab; use `Ctrl/Cmd + click` or middle-click to open a new tab.
+
 ### Fixed
 - The active tab stays in view when the strip narrows, for example when Find or Create widens on focus or a sidebar opens.
 - Split-mode tab headers now share Roam's single topbar row alongside the left arrows and right icons (with automatic fallback to a second row only when an edge column is too narrow).
