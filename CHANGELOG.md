@@ -22,6 +22,11 @@
 - The active tab stays in view when the strip narrows, for example when Find or Create widens on focus or a sidebar opens.
 - Split-mode tab headers now share Roam's single topbar row alongside the left arrows and right icons (with automatic fallback to a second row only when an edge column is too narrow).
 - Opening a page from Search with an embedded pane focused no longer leaves Roam's native pane showing it too: the native window now steps back to its previous page, Daily Notes or All Pages (falling back to Roam's API when that does not take), instead of only rewriting the URL.
+- In default Roam, embedded split panes wrap text at the same width as the native pane. They now mirror Roam's sidebar spacing classes, which collapse the 116 px gutter Roam otherwise reserves beside every block.
+- The tab strip follows a light/dark switch even while Roam fades the page background, instead of keeping the previous palette until something else changed.
+- **Initial Tabs for Visitors** follows the settings dialog's light or dark mode instead of always rendering dark.
+- In a window too narrow for tabs beside Roam's controls, the strip collapses cleanly instead of showing the `+` and pinned tabs under Find or Create.
+- Roam's agent-run cards sit after the `+` in the topbar instead of over the tabs, with room kept for them while a card is shown.
 
 ## 1.0.0
 
