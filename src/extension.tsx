@@ -46,6 +46,20 @@ function surfaceColor(element: Element | null): string | undefined {
   }
 }
 
+// Roam paints topbar icons in an icon color of its own (Blueprint's icon gray, or a
+// theme's icon-button rule such as Quattro's and Things'), not in the bar's text color.
+// Read it from an idle native control, preferring the ::before carriers Back/Forward,
+// More and Help use, so the strip's icon buttons follow any theme and icon set.
+function topbarIconColor(topbar: Element | null): string | undefined {
+  if (!topbar) return;
+  const idle = ".bp3-button.bp3-minimal:not(:disabled, .bp3-disabled, .bp3-active, [class*='bp3-intent-'], :hover)";
+  const native = (el: Element) => !el.closest(".roam-tabs");
+  const carrier = Array.from(topbar.querySelectorAll(`${idle}[class*='bp3-icon-']`)).find(native);
+  if (carrier) return getComputedStyle(carrier, "::before").color || undefined;
+  const icon = Array.from(topbar.querySelectorAll(`${idle} > .bp3-icon`)).find(native);
+  return icon ? getComputedStyle(icon).color || undefined : undefined;
+}
+
 let arrowHost: HTMLElement | null = null;
 
 function clearBackMask() {
@@ -84,10 +98,10 @@ function syncThemeTokens() {
   const split = document.querySelector<HTMLElement>(".rt-split-root");
   const canvasStyle = canvas && getComputedStyle(canvas);
   const article = canvas?.querySelector(".roam-article");
+  const icon = topbarIconColor(topbar);
   for (const host of [el, split]) {
     if (!host) continue;
-    for (const [name, color] of [["strip", strip], ["canvas", page]]) {
-      const token = `--roam-tabs-${name}-bg`;
+    for (const [token, color] of [["--roam-tabs-strip-bg", strip], ["--roam-tabs-canvas-bg", page], ["--roam-tabs-icon-color", icon]]) {
       if (color) host.style.setProperty(token, color);
       else host.style.removeProperty(token);
     }
@@ -484,7 +498,7 @@ export function TabStrip({ tabs, currentTab, paneId, resolveIcon }: {
           );
         })}
       </div>
-      <button className="roam-tabs-new" type="button" aria-label="New tab" title="New tab (Find or Create)"
+      <button className="roam-tabs-new roam-tabs-icon-button" type="button" aria-label="New tab" title="New tab (Find or Create)"
         draggable={false} onClick={() => newTabInPane(paneId)}><Icon icon="plus" size={16} /></button>
     </div>
   );

@@ -301,7 +301,7 @@ function Layout({workspace, wide}: {workspace: Workspace; wide: boolean}) {
               aria-label="Forward in pane" disabled={pane.historyIndex + 1 >= pane.history.length} onClick={() => paneHistory(pane.id, 1)} />
           </div>}
           <TabStrip tabs={pane.tabs} currentTab={activeTab(pane)} paneId={pane.id} />
-          <button type="button" className="rt-pane-close bp3-button bp3-minimal bp3-small" aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}><Icon icon="small-cross" /></button>
+          <button type="button" className="rt-pane-close roam-tabs-icon-button" aria-label={`Close pane ${i + 1}`} title="Close pane" onClick={() => closePane(pane.id)}><Icon icon="small-cross" /></button>
         </header>
         {!native && <EmbeddedPane pane={pane} column={col} visible={wide} />}
         {i < last && <Splitter panes={workspace.panes} index={i} />}
